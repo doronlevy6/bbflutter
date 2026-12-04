@@ -10,6 +10,7 @@ import 'package:responsive_builder/responsive_builder.dart';
 import '../../utils/calc.dart';
 import '../../pages/moshe_team_calculator.dart';
 import '../../services/rankings_service.dart';
+import '../../services/local_guests.dart';
 
 
 // Define keys for SharedPreferences
@@ -124,6 +125,11 @@ class _PlayGroundState extends State<PlayGround> {
       print('No overall player rankings data found in local storage.');
     }
 
+    // Two local guests, available even with no server connection.
+    await LocalGuests.load();
+    _overallPlayers = withLocalGuests(_overallPlayers);
+    if (_isDoron) _userPlayers = withLocalGuests(_userPlayers);
+
     setState(() {
       if (_isDoron) {
         _useUserRankings = true;
@@ -192,6 +198,33 @@ class _PlayGroundState extends State<PlayGround> {
     List<String> selectedPlayerUsernames =
     _selectedPlayers.map((player) => player.username).toList();
     await prefs.setStringList(kSelectedPlayersKey, selectedPlayerUsernames);
+  }
+
+  // Rename one of the two local guests (saved on this device only).
+  Future<void> _renameGuest(Player guest) async {
+    final old = guest.username;
+    final newName = await askGuestName(
+      context,
+      current: old,
+      takenNames: _players.map((p) => p.username).where((n) => n != old),
+      isHebrew: _isHebrew,
+    );
+    if (newName == null || newName == old) return;
+    await LocalGuests.rename(old, newName);
+    setState(() {
+      for (final list in [
+        _userPlayers,
+        _overallPlayers,
+        _players,
+        _selectedPlayers,
+        ..._teams
+      ]) {
+        for (final p in list) {
+          if (p.username == old) p.username = newName;
+        }
+      }
+    });
+    await _saveSelectedPlayers();
   }
 
   // Toggle player selection
@@ -665,6 +698,9 @@ class _PlayGroundState extends State<PlayGround> {
                                         player: player,
                                         isSelected: isSelected,
                                         onTap: () => _togglePlayerSelection(player),
+                                        onEdit: LocalGuests.isGuest(player.username)
+                                            ? () => _renameGuest(player)
+                                            : null,
                                       );
                                     },
                                   )
@@ -847,11 +883,13 @@ class PlayGroundPlayerListTile extends StatelessWidget {
   final Player player;
   final bool isSelected;
   final VoidCallback onTap;
+  final VoidCallback? onEdit; // Only set for the local guests.
 
   PlayGroundPlayerListTile({
     required this.player,
     required this.isSelected,
     required this.onTap,
+    this.onEdit,
   });
 
   @override
@@ -881,6 +919,14 @@ class PlayGroundPlayerListTile extends StatelessWidget {
             fontSize: 14,
           ),
         ),
+        trailing: onEdit == null
+            ? null
+            : IconButton(
+                icon: Icon(Icons.edit, size: 16, color: Colors.grey[600]),
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: onEdit,
+              ),
         onTap: onTap,
       ),
     );

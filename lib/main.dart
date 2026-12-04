@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 // Import the pages
 import 'services/api_service.dart';
+import 'services/sync_hooks.dart';
 import 'pages/login_page.dart';
 import 'pages/grade_page.dart';
 import 'pages/playground_page.dart';
@@ -24,6 +25,10 @@ Future<void> main() async {
     // On Web, this might fail if not configured correctly, but we have fallbacks in EnvironmentManager
   }
 
+  // Refresh caches after background writes reach the server, and report
+  // writes the server refused.
+  SyncHooks.start();
+
   runApp(MyApp());
 }
 
@@ -36,6 +41,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Baller',
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: kColorScheme,

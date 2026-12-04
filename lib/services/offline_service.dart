@@ -6,9 +6,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../managers/environment_manager.dart';
 
-/// Lightweight offline helper:
-/// - Caches GET responses locally (SharedPreferences as JSON string)
-/// - Queues write operations (POST/PUT/DELETE) when network fails and retries in background
+typedef ApiDispatcher = Future<Map<String, dynamic>> Function(
+    String method, String endpoint, Map<String, dynamic>? body);
+
+/// Local-first data layer.
+///
+/// - Caches GET responses locally (SharedPreferences as JSON string).
+/// - Saves every write to a local queue first and sends it to the server in
+///   the background, strictly in the order the writes were made. The queue
+///   stops at the first item that cannot be delivered (no network, server
+///   down) and retries it later, so a newer change can never be overtaken by
+///   an older one.
+/// - Screens show pending queue items on top of server data, so a change is
+///   visible immediately, before the server confirms it.
 class OfflineService {
   OfflineService._internal();
   static final OfflineService _instance = OfflineService._internal();
@@ -17,11 +27,64 @@ class OfflineService {
   final EnvironmentManager _envManager = EnvironmentManager();
   Timer? _retryTimer;
   bool _syncInProgress = false;
+  bool _rerunRequested = false;
+  String? _inFlightId;
+  int _idSequence = 0;
+  ApiDispatcher? _dispatcher;
 
   static const String _queueKey = 'pending_api_actions_v1';
   static const String _failedQueueKey = 'failed_api_actions_v1';
   static const String _metricsKey = 'pending_api_metrics_v1';
-  static const int _maxAttempts = 8;
+
+  /// Server errors (5xx) are retried this many times before the item is moved
+  /// to the failed list. Network errors are retried without limit, because
+  /// being offline for a long time is a normal situation.
+  static const int _maxServerErrorAttempts = 8;
+
+  // ---------------------------------------------------------------------------
+  // Events
+  // ---------------------------------------------------------------------------
+
+  final _syncStatusController = StreamController<bool>.broadcast();
+  final _syncedController = StreamController<Map<String, dynamic>>.broadcast();
+  final _rejectedController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final _queueChangedController = StreamController<void>.broadcast();
+
+  /// True while the queue is being sent to the server.
+  Stream<bool> get isSyncing => _syncStatusController.stream;
+
+  /// A queue item the server accepted. Includes `response` with the payload.
+  Stream<Map<String, dynamic>> get onSynced => _syncedController.stream;
+
+  /// A queue item the server refused. Includes `failed_reason`.
+  Stream<Map<String, dynamic>> get onRejected => _rejectedController.stream;
+
+  /// Any change to the pending queue (added, sent, refused, removed).
+  Stream<void> get onQueueChanged => _queueChangedController.stream;
+
+  // ---------------------------------------------------------------------------
+  // Queue lock: every read-modify-write of the stored queue runs one at a time,
+  // so a write made while the queue is being sent is never lost or duplicated.
+  // ---------------------------------------------------------------------------
+
+  Future<void> _queueLock = Future.value();
+
+  Future<T> _withQueueLock<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _queueLock = _queueLock.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
+
+  // ---------------------------------------------------------------------------
+  // GET cache
+  // ---------------------------------------------------------------------------
 
   String _cacheMetaKey(String cacheKey) => '${cacheKey}_meta_v1';
 
@@ -53,10 +116,8 @@ class OfflineService {
   }
 
   /// Start periodic retry for queued actions (no-op if already started).
-  void ensureBackgroundSync(
-      Future<Map<String, dynamic>> Function(
-              String, String, Map<String, dynamic>?)
-          dispatcher) {
+  void ensureBackgroundSync(ApiDispatcher dispatcher) {
+    _dispatcher ??= dispatcher;
     _retryTimer ??= Timer.periodic(
         const Duration(seconds: 25), (_) => processQueue(dispatcher));
     // Kick off an immediate attempt
@@ -85,9 +146,7 @@ class OfflineService {
   Future<Map<String, dynamic>> getWithCache({
     required String endpoint,
     required String cacheKey,
-    required Future<Map<String, dynamic>> Function(
-            String, String, Map<String, dynamic>?)
-        dispatcher,
+    required ApiDispatcher dispatcher,
   }) async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     Map<String, dynamic>? cached;
@@ -141,15 +200,110 @@ class OfflineService {
     await prefs.remove(_cacheMetaKey(cacheKey));
   }
 
+  // ---------------------------------------------------------------------------
+  // Writes
+  // ---------------------------------------------------------------------------
+
+  /// Save a write locally and send it to the server in the background.
+  ///
+  /// Returns at once with `success: true, queued: true, queue_id: ...`; the
+  /// server result arrives later through [onSynced] or [onRejected].
+  ///
+  /// [mergeKey] marks writes that replace the same server value (for example
+  /// all rankings of one rater). A new write with the same key replaces a
+  /// pending one that has not started sending yet, instead of queueing both.
+  /// With [mergeListField] and [mergeIdField], the list in that field is
+  /// merged entry by entry, newest entry winning.
+  ///
+  /// [meta] is stored with the item but never sent; screens use it to show the
+  /// pending change (for example which player a delete belongs to).
+  Future<Map<String, dynamic>> enqueueWrite({
+    required String method,
+    required String endpoint,
+    Map<String, dynamic>? body,
+    String? mergeKey,
+    String? mergeListField,
+    String? mergeIdField,
+    Map<String, dynamic>? meta,
+    required ApiDispatcher dispatcher,
+  }) async {
+    _dispatcher ??= dispatcher;
+    // Copy now, so later edits to the caller's objects cannot change what is sent.
+    final bodyCopy = body == null
+        ? null
+        : jsonDecode(jsonEncode(body)) as Map<String, dynamic>;
+    final metaCopy = meta == null
+        ? null
+        : jsonDecode(jsonEncode(meta)) as Map<String, dynamic>;
+
+    final queueId = await _withQueueLock<String>(() async {
+      final queue = await _loadQueue();
+      if (mergeKey != null) {
+        for (final raw in queue) {
+          final item = raw as Map;
+          if (item['merge_key'] == mergeKey && item['id'] != _inFlightId) {
+            item['body'] = mergeBodies(
+              item['body'] is Map
+                  ? Map<String, dynamic>.from(item['body'] as Map)
+                  : null,
+              bodyCopy,
+              listField: mergeListField,
+              idField: mergeIdField,
+            );
+            if (metaCopy != null) item['meta'] = metaCopy;
+            item['updated_at'] = DateTime.now().toIso8601String();
+            await _saveQueue(queue);
+            return item['id'] as String;
+          }
+        }
+      }
+
+      final id = _newId();
+      queue.add({
+        'id': id,
+        'method': method,
+        'endpoint': endpoint,
+        'body': bodyCopy,
+        if (metaCopy != null) 'meta': metaCopy,
+        if (mergeKey != null) 'merge_key': mergeKey,
+        'created_at': DateTime.now().toIso8601String(),
+        'attempts': 0,
+      });
+      await _saveQueue(queue);
+      return id;
+    });
+
+    _queueChangedController.add(null);
+    unawaited(processQueue(dispatcher));
+    return {
+      'success': true,
+      'queued': true,
+      'queue_id': queueId,
+      'message': 'Saved locally, syncing in background',
+    };
+  }
+
   /// Send write action, queue on connectivity issues. Returns payload; when queued adds `queued: true`.
+  ///
+  /// When earlier writes are still waiting in the queue, this write is queued
+  /// behind them instead of being sent directly, so the server receives
+  /// changes in the order they were made.
   Future<Map<String, dynamic>> sendOrQueue({
     required String method,
     required String endpoint,
     Map<String, dynamic>? body,
-    required Future<Map<String, dynamic>> Function(
-            String, String, Map<String, dynamic>?)
-        dispatcher,
+    required ApiDispatcher dispatcher,
   }) async {
+    final pending = await _loadQueue();
+    if (pending.isNotEmpty || _syncInProgress) {
+      return enqueueWrite(
+        method: method,
+        endpoint: endpoint,
+        body: body,
+        dispatcher: dispatcher,
+      );
+    }
+
     try {
       final result = await dispatcher(method, endpoint, body);
       final status = result['statusCode'] as int? ?? 500;
@@ -163,12 +317,12 @@ class OfflineService {
       return {'success': false, 'message': 'Request failed ($status)'};
     } catch (e) {
       if (_isRetryableException(e)) {
-        await _enqueue(method: method, endpoint: endpoint, body: body);
-        return {
-          'success': true,
-          'queued': true,
-          'message': 'Saved offline, will sync when online'
-        };
+        return enqueueWrite(
+          method: method,
+          endpoint: endpoint,
+          body: body,
+          dispatcher: dispatcher,
+        );
       }
       return {
         'success': false,
@@ -178,24 +332,68 @@ class OfflineService {
     }
   }
 
+  /// Merge two request bodies for the same [mergeKey]. Public for tests.
+  static Map<String, dynamic>? mergeBodies(
+    Map<String, dynamic>? older,
+    Map<String, dynamic>? newer, {
+    String? listField,
+    String? idField,
+  }) {
+    if (newer == null) return older;
+    if (older == null || listField == null || idField == null) return newer;
+    final olderList = older[listField];
+    final newerList = newer[listField];
+    if (olderList is! List || newerList is! List) return newer;
+
+    final merged = <String, Map<String, dynamic>>{};
+    final order = <String>[];
+    void addAll(List<dynamic> list) {
+      for (final entry in list) {
+        if (entry is! Map) continue;
+        final key = entry[idField]?.toString();
+        if (key == null) continue;
+        if (!merged.containsKey(key)) order.add(key);
+        merged[key] = Map<String, dynamic>.from(entry);
+      }
+    }
+
+    addAll(olderList);
+    addAll(newerList);
+    return {
+      ...newer,
+      listField: [for (final key in order) merged[key]],
+    };
+  }
+
+  String _newId() {
+    _idSequence += 1;
+    return '${DateTime.now().microsecondsSinceEpoch}_$_idSequence';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Queue storage
+  // ---------------------------------------------------------------------------
+
   Future<List<dynamic>> _loadQueue() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_queueKey);
     return raw != null ? jsonDecode(raw) as List<dynamic> : <dynamic>[];
   }
 
-  Future<void> _saveQueue(List<dynamic> queue, {int lastSynced = 0}) async {
+  Future<void> _saveQueue(List<dynamic> queue) async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setString(_queueKey, jsonEncode(queue));
     final existing = await getQueueStats();
-    final metrics = {
-      'pending': queue.length,
-      'failed': existing['failed'] ?? 0,
-      'last_synced_count': lastSynced,
-      'last_synced_at': lastSynced > 0
-          ? DateTime.now().toIso8601String()
-          : existing['last_synced_at'],
-    };
+    existing['pending'] = queue.length;
+    await prefs.setString(_metricsKey, jsonEncode(existing));
+  }
+
+  Future<void> _recordSynced(int synced) async {
+    if (synced <= 0) return;
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    final metrics = await getQueueStats();
+    metrics['last_synced_count'] = synced;
+    metrics['last_synced_at'] = DateTime.now().toIso8601String();
     await prefs.setString(_metricsKey, jsonEncode(metrics));
   }
 
@@ -212,48 +410,73 @@ class OfflineService {
     await prefs.setString(_metricsKey, jsonEncode(metrics));
   }
 
-  Future<void> _moveToFailed(Map<String, dynamic> item,
-      {required String reason}) async {
-    final failed = await _loadFailedQueue();
+  Future<void> _removeById(String id) async {
+    await _withQueueLock<void>(() async {
+      final queue = await _loadQueue();
+      queue.removeWhere((item) => item['id'] == id);
+      await _saveQueue(queue);
+    });
+  }
+
+  Future<void> _updateAttempts(String id, int attempts, String error) async {
+    await _withQueueLock<void>(() async {
+      final queue = await _loadQueue();
+      for (final item in queue) {
+        if (item['id'] == id) {
+          item['attempts'] = attempts;
+          item['last_error'] = error;
+          item['last_attempt_at'] = DateTime.now().toIso8601String();
+        }
+      }
+      await _saveQueue(queue);
+    });
+  }
+
+  Future<void> _reject(Map<String, dynamic> item, String reason) async {
     final failedItem = Map<String, dynamic>.from(item);
     failedItem['failed_at'] = DateTime.now().toIso8601String();
     failedItem['failed_reason'] = reason;
-    failed.add(failedItem);
-    await _saveFailedQueue(failed);
-  }
-
-  Future<void> _enqueue({
-    required String method,
-    required String endpoint,
-    Map<String, dynamic>? body,
-  }) async {
-    final queue = await _loadQueue();
-    queue.add({
-      'id': DateTime.now().millisecondsSinceEpoch.toString(),
-      'method': method,
-      'endpoint': endpoint,
-      'body': body,
-      'created_at': DateTime.now().toIso8601String(),
-      'attempts': 0,
+    await _withQueueLock<void>(() async {
+      final failed = await _loadFailedQueue();
+      failed.add(failedItem);
+      await _saveFailedQueue(failed);
+      final queue = await _loadQueue();
+      queue.removeWhere((entry) => entry['id'] == item['id']);
+      await _saveQueue(queue);
     });
-    await _saveQueue(queue);
+    _rejectedController.add(failedItem);
+    _queueChangedController.add(null);
   }
 
-  /// Try to flush queued actions using the provided dispatcher.
-  Future<void> processQueue(
-      Future<Map<String, dynamic>> Function(
-              String, String, Map<String, dynamic>?)
-          dispatcher) async {
-    if (_syncInProgress) return;
-    _setSyncing(true); // Notify start
+  // ---------------------------------------------------------------------------
+  // Sending
+  // ---------------------------------------------------------------------------
+
+  /// Send queued actions to the server, oldest first.
+  ///
+  /// Stops at the first item that cannot be delivered right now and leaves it
+  /// at the head of the queue, so the order is always kept.
+  Future<void> processQueue(ApiDispatcher dispatcher) async {
+    _dispatcher ??= dispatcher;
+    if (_syncInProgress) {
+      _rerunRequested = true;
+      return;
+    }
+    // Claim the sender role before any await, so two callers never send the
+    // same item twice.
+    _syncInProgress = true;
+    bool announced = false;
+    int synced = 0;
     try {
-      List<dynamic> queue = await _loadQueue();
-      if (queue.isEmpty) return;
-
-      final List<dynamic> remaining = [];
-      int synced = 0;
-
-      for (final item in queue) {
+      while (true) {
+        final queue = await _loadQueue();
+        if (queue.isEmpty) break;
+        if (!announced) {
+          announced = true;
+          _syncStatusController.add(true);
+        }
+        final item = Map<String, dynamic>.from(queue.first as Map);
+        final id = item['id']?.toString() ?? '';
         final method = item['method'] as String? ?? 'POST';
         final endpoint = item['endpoint'] as String? ?? '';
         final bodyRaw = item['body'];
@@ -264,48 +487,69 @@ class OfflineService {
                 : null;
         final attempts = (item['attempts'] as num?)?.toInt() ?? 0;
 
+        int status = 0;
+        dynamic data;
+        Object? error;
+        _inFlightId = id;
         try {
           final result = await dispatcher(method, endpoint, body);
-          final status = result['statusCode'] as int? ?? 500;
-          final data = result['data'];
-          if (_isTerminalSuccess(
-            method: method,
-            endpoint: endpoint,
-            statusCode: status,
-            data: data,
-          )) {
-            synced += 1;
-            continue;
-          }
-          final nextAttempts = attempts + 1;
-          item['attempts'] = nextAttempts;
-
-          if (_isRetryableStatus(status) && nextAttempts < _maxAttempts) {
-            remaining.add(item);
-          } else {
-            await _moveToFailed(
-              Map<String, dynamic>.from(item as Map),
-              reason: 'HTTP $status',
-            );
-          }
+          status = result['statusCode'] as int? ?? 500;
+          data = result['data'];
         } catch (e) {
-          final nextAttempts = attempts + 1;
-          item['attempts'] = nextAttempts;
-
-          if (_isRetryableException(e) && nextAttempts < _maxAttempts) {
-            remaining.add(item);
-          } else {
-            await _moveToFailed(
-              Map<String, dynamic>.from(item as Map),
-              reason: _humanError(e),
-            );
-          }
+          error = e;
+        } finally {
+          _inFlightId = null;
         }
-      }
 
-      await _saveQueue(remaining, lastSynced: synced);
+        if (error != null) {
+          if (_isRetryableException(error)) {
+            // Offline or timed out: keep the item first in line and try later.
+            await _updateAttempts(id, attempts + 1, _humanError(error));
+            break;
+          }
+          await _reject(item, _humanError(error));
+          continue;
+        }
+
+        if (isTerminalSuccess(
+          method: method,
+          endpoint: endpoint,
+          statusCode: status,
+          data: data,
+          previousAttempts: attempts,
+        )) {
+          await _removeById(id);
+          synced += 1;
+          _syncedController.add({...item, 'response': data});
+          _queueChangedController.add(null);
+          continue;
+        }
+
+        if (status == 401) {
+          // Session expired and could not be refreshed. Keep the change and
+          // send it after the user logs in again.
+          await _updateAttempts(id, attempts + 1, 'HTTP 401');
+          break;
+        }
+
+        if (!isPermanentFailure(endpoint: endpoint, data: data) &&
+            _isRetryableStatus(status) &&
+            attempts + 1 < _maxServerErrorAttempts) {
+          await _updateAttempts(id, attempts + 1, 'HTTP $status');
+          break;
+        }
+
+        await _reject(item, _messageFrom(data) ?? 'HTTP $status');
+      }
     } finally {
-      _setSyncing(false); // Notify end
+      _inFlightId = null;
+      await _recordSynced(synced);
+      _syncInProgress = false;
+      if (announced) _syncStatusController.add(false);
+      if (_rerunRequested) {
+        _rerunRequested = false;
+        unawaited(processQueue(dispatcher));
+      }
     }
   }
 
@@ -344,6 +588,10 @@ class OfflineService {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Queue inspection and management
+  // ---------------------------------------------------------------------------
+
   /// Expose queue metrics: pending count and last sync info.
   Future<Map<String, dynamic>> getQueueStats() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -377,16 +625,29 @@ class OfflineService {
     return queue.map((item) => Map<String, dynamic>.from(item as Map)).toList();
   }
 
-  /// Clear a specific item from queue by ID
-  Future<void> removeFromQueue(String id) async {
-    final queue = await _loadQueue();
-    queue.removeWhere((item) => item['id'] == id);
-    await _saveQueue(queue);
+  /// True while this queue item is being sent and can no longer be cancelled.
+  bool isInFlight(String id) => _inFlightId == id;
+
+  /// Remove a pending item. Returns false when it is being sent right now.
+  Future<bool> removeFromQueue(String id) async {
+    final removed = await _withQueueLock<bool>(() async {
+      if (_inFlightId == id) return false;
+      final queue = await _loadQueue();
+      final before = queue.length;
+      queue.removeWhere((item) => item['id'] == id);
+      await _saveQueue(queue);
+      return queue.length != before;
+    });
+    if (removed) _queueChangedController.add(null);
+    return removed;
   }
 
   /// Clear all pending queue items
   Future<void> clearQueue() async {
-    await _saveQueue([]);
+    await _withQueueLock<void>(() async {
+      await _saveQueue([]);
+    });
+    _queueChangedController.add(null);
   }
 
   Future<void> clearFailedQueue() async {
@@ -419,7 +680,12 @@ class OfflineService {
     for (final key in keysToRemove) {
       await prefs.remove(key);
     }
+    _queueChangedController.add(null);
   }
+
+  // ---------------------------------------------------------------------------
+  // Result classification (public static for tests)
+  // ---------------------------------------------------------------------------
 
   bool _isRetryableStatus(int statusCode) {
     return statusCode == 408 ||
@@ -435,14 +701,22 @@ class OfflineService {
     return message.contains('socketexception') ||
         message.contains('connection') ||
         message.contains('network') ||
-        message.contains('timed out');
+        message.contains('timed out') ||
+        message.contains('failed to fetch');
   }
 
-  bool _isTerminalSuccess({
+  static bool _isUsernameTaken(dynamic data) {
+    final message = _messageFrom(data)?.toLowerCase() ?? '';
+    return message.contains('already exists');
+  }
+
+  /// The server accepted the item, or already has it from an earlier attempt.
+  static bool isTerminalSuccess({
     required String method,
     required String endpoint,
     required int statusCode,
     required dynamic data,
+    int previousAttempts = 0,
   }) {
     if (statusCode >= 200 && statusCode < 300) return true;
 
@@ -464,7 +738,29 @@ class OfflineService {
       return true;
     }
 
+    // A player added by an earlier attempt whose answer was lost (timeout).
+    if (endpoint == 'add-player' &&
+        previousAttempts > 0 &&
+        _isUsernameTaken(data)) {
+      return true;
+    }
+
     return false;
+  }
+
+  /// Errors that will not go away by retrying, even if the status is 5xx.
+  static bool isPermanentFailure({
+    required String endpoint,
+    required dynamic data,
+  }) {
+    return endpoint == 'add-player' && _isUsernameTaken(data);
+  }
+
+  static String? _messageFrom(dynamic data) {
+    if (data is Map && data['message'] != null) {
+      return data['message'].toString();
+    }
+    return null;
   }
 
   String _humanError(Object error) {
@@ -473,14 +769,5 @@ class OfflineService {
       return message.substring('Exception: '.length);
     }
     return message;
-  }
-
-  // New Sync Stream
-  final _syncStatusController = StreamController<bool>.broadcast();
-  Stream<bool> get isSyncing => _syncStatusController.stream;
-
-  void _setSyncing(bool isSyncing) {
-    _syncInProgress = isSyncing;
-    _syncStatusController.add(isSyncing);
   }
 } // End class

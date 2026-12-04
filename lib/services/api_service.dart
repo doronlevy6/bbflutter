@@ -18,6 +18,9 @@ class ApiService {
 
   // Expose sync status
   Stream<bool> get isSyncing => _offline.isSyncing;
+  Stream<Map<String, dynamic>> get onSynced => _offline.onSynced;
+  Stream<Map<String, dynamic>> get onRejected => _offline.onRejected;
+  Stream<void> get onQueueChanged => _offline.onQueueChanged;
   static const Duration _requestTimeout = Duration(seconds: 20);
 
   ApiService() {
@@ -267,6 +270,31 @@ class ApiService {
     await _offline.removeCache(cacheKey);
   }
 
+  /// Local-first write: saved on the device at once and sent to the server in
+  /// the background, in order. See [OfflineService.enqueueWrite].
+  Future<Map<String, dynamic>> enqueueWrite(
+    String method,
+    String endpoint,
+    Map<String, dynamic>? body, {
+    String? mergeKey,
+    String? mergeListField,
+    String? mergeIdField,
+    Map<String, dynamic>? meta,
+  }) async {
+    return _offline.enqueueWrite(
+      method: method,
+      endpoint: endpoint,
+      body: body,
+      mergeKey: mergeKey,
+      mergeListField: mergeListField,
+      mergeIdField: mergeIdField,
+      meta: meta,
+      dispatcher: _dispatch,
+    );
+  }
+
+  bool isQueueItemInFlight(String id) => _offline.isInFlight(id);
+
   /// Offline-capable write operations
   Future<Map<String, dynamic>> postQueued(
       String endpoint, Map<String, dynamic> data) async {
@@ -301,8 +329,9 @@ class ApiService {
     return _offline.getFailedQueueItems();
   }
 
-  Future<void> removeFromQueue(String id) async {
-    await _offline.removeFromQueue(id);
+  /// Returns false when the item is being sent right now.
+  Future<bool> removeFromQueue(String id) async {
+    return _offline.removeFromQueue(id);
   }
 
   Future<void> clearQueue() async {

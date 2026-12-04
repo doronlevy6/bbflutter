@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../../models/player.dart';
+import '../../services/local_guests.dart';
 import '../../utils/calc.dart';
 import '../../widgets/icon_button_with_label.dart';
 
@@ -83,6 +84,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
 
   Future<void> _loadPlayers() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
+    await LocalGuests.load();
     
     // Load Overall
     String? overallJson = prefs.getString('overallPlayersRankings');
@@ -110,6 +112,8 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
       } else {
         _allPlayers = List.from(_overallPlayers);
       }
+      // Two local guests, available even with no server connection.
+      _allPlayers = withLocalGuests(_allPlayers);
       _sortPlayers();
       _refreshTeamPlayers(); // Update player objects in teams to match new stats
     });
@@ -129,6 +133,33 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
       }
       _teams[i] = newTeam;
     }
+  }
+
+  // Rename one of the two local guests (saved on this device only).
+  Future<void> _renameGuest(Player guest) async {
+    final old = guest.username;
+    final newName = await askGuestName(
+      context,
+      current: old,
+      takenNames: _allPlayers.map((p) => p.username).where((n) => n != old),
+      isHebrew: _isHebrew,
+    );
+    if (newName == null || newName == old) return;
+    await LocalGuests.rename(old, newName);
+    setState(() {
+      for (final list in [_overallPlayers, _userPlayers, _allPlayers, ..._teams]) {
+        for (final p in list) {
+          if (p.username == old) p.username = newName;
+        }
+      }
+      if (_selectedPlayerUsernames.remove(old)) {
+        _selectedPlayerUsernames.add(newName);
+      }
+      if (_manuallyPlacedPlayers.remove(old)) {
+        _manuallyPlacedPlayers.add(newName);
+      }
+    });
+    await _saveSelection();
   }
 
   void _toggleRankingSource(bool useUser) {
@@ -766,6 +797,14 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
             Text(
               _getPlayerAverage(player).toStringAsFixed(1),
               style: TextStyle(fontSize: 10, color: Colors.green[800], fontWeight: FontWeight.bold),
+            ),
+          if (LocalGuests.isGuest(player.username))
+            InkWell(
+              onTap: () => _renameGuest(player),
+              child: Padding(
+                padding: EdgeInsets.only(left: 6),
+                child: Icon(Icons.edit, size: 16, color: Colors.grey[600]),
+              ),
             ),
         ],
       ),

@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/api_service.dart';
 import 'legend_page.dart';
 import '../services/rankings_service.dart';
+import '../services/pending_changes.dart';
+import '../services/sync_hooks.dart';
 import '../config/legend_config.dart';
 import '../managers/asset_manager.dart';
 
@@ -41,6 +43,37 @@ class _GradePageState extends State<GradePage> {
   // Focus node for keyboard events
   final FocusNode _focusNode = FocusNode();
   Timer? _inputTimer;
+
+  // True once the user changed a grade on screen; a late server refresh must
+  // not overwrite those edits.
+  bool _hasLocalEdits = false;
+
+  // The grades each player had when the screen loaded (or when last saved).
+  // Only players whose grades differ from this are sent to the server.
+  Map<String, List<int>> _savedGrades = {};
+
+  static const List<String> _gradeFields = [
+    'param1',
+    'param2',
+    'param3',
+    'param4',
+    'param5',
+    'param6'
+  ];
+
+  List<int> _gradesOf(Map<String, dynamic> player) => [
+        for (final f in _gradeFields) ((player[f] as num?) ?? 0).round()
+      ];
+
+  bool _changedSinceSaved(Map<String, dynamic> player) {
+    final saved = _savedGrades[player['username']];
+    if (saved == null) return true;
+    final now = _gradesOf(player);
+    for (var i = 0; i < now.length; i++) {
+      if (now[i] != saved[i]) return true;
+    }
+    return false;
+  }
 
   // Variable to track sorting order
   bool _isAscending = false; // Initial sorting is descending
@@ -180,128 +213,31 @@ class _GradePageState extends State<GradePage> {
     if (user == null) {
       // Navigate to login page if user is not logged in
       Navigator.pushReplacementNamed(context, '/login');
-    } else {
-      try {
-        // Fetch all usernames
-        final usernamesResponse = await _apiService.get('usernames');
+      return;
+    }
 
-        // Fetch all rankings given by the logged-in user
-        final rankingsResponse = await _apiService.get('rankings/$user');
+    // 1. Show what this device already has, without waiting for the server.
+    bool shownFromCache = false;
+    final cachedUsers =
+        await _apiService.getFromCacheOnly(kGradeUsernamesCacheKey);
+    final cachedRankings =
+        await _apiService.getFromCacheOnly(gradeRankingsCacheKey(user!));
+    if (cachedUsers?['success'] == true && cachedRankings?['success'] == true) {
+      await _applyGradingData(cachedUsers!, cachedRankings!);
+      shownFromCache = true;
+    }
 
-        if (usernamesResponse['success'] && rankingsResponse['success']) {
-          final List<Map<String, dynamic>> usersWithRoles = [];
-          if (usernamesResponse['users'] is List) {
-            for (final raw in usernamesResponse['users']) {
-              if (raw is! Map) continue;
-              final username = (raw['username'] ?? '').toString();
-              if (username.isEmpty) continue;
-              usersWithRoles.add({
-                'username': username,
-                'role': _normalizeRole(raw['role']),
-              });
-            }
-          } else if (usernamesResponse['usernames'] is List) {
-            for (final raw in usernamesResponse['usernames']) {
-              final username = raw.toString();
-              if (username.isEmpty) continue;
-              usersWithRoles.add({
-                'username': username,
-                'role': 'player',
-              });
-            }
-          }
-
-          _playerRoles = {
-            for (final userEntry in usersWithRoles)
-              userEntry['username'] as String: userEntry['role'] as String
-          };
-
-          // Convert the rankings into a map for easy access
-          Map<String, dynamic> rankingsByUser = {};
-          for (var ranking in rankingsResponse['rankings']) {
-            rankingsByUser[ranking['rated_username']] = ranking;
-          }
-
-          // Prepare the initial grading data, considering all the usernames
-          List<Map<String, dynamic>> initialGrading = [];
-          for (final userEntry in usersWithRoles) {
-            final username = userEntry['username'] as String;
-            // Only "doron" can see players starting with "joker"
-            if (username.startsWith('joker') && user != 'doron') {
-              continue;
-            }
-            // Allow self-ranking only for "doron" or "Moshe"
-            if ((username == 'doron' || username == 'Moshe') &&
-                user == username) {
-              // Allow ranking themselves
-            } else if (username == user) {
-              // Other users cannot rank themselves
-              continue;
-            }
-            if (rankingsByUser.containsKey(username)) {
-              // If ranking exists, use it (using new keys param1...param6)
-              initialGrading.add({
-                'username': username,
-                'param1': rankingsByUser[username]['param1'] ?? 0,
-                'param2': rankingsByUser[username]['param2'] ?? 0,
-                'param3': rankingsByUser[username]['param3'] ?? 0,
-                'param4': rankingsByUser[username]['param4'] ?? 0,
-                'param5': rankingsByUser[username]['param5'] ?? 0,
-                'param6': rankingsByUser[username]['param6'] ?? 0,
-              });
-            } else {
-              // Initialize with default values
-              initialGrading.add({
-                'username': username,
-                'param1': 0,
-                'param2': 0,
-                'param3': 0,
-                'param4': 0,
-                'param5': 0,
-                'param6': 0,
-              });
-            }
-          }
-
-          // Compute average for each player
-          for (var player in initialGrading) {
-            double sum = 0;
-            int count = 0;
-            List<String> fields = [
-              'param1',
-              'param2',
-              'param3',
-              'param4',
-              'param5',
-              'param6'
-            ];
-            for (var field in fields) {
-              int grade = player[field];
-              if (grade != null && grade > 0) {
-                sum += grade;
-                count += 1;
-              }
-            }
-            double average = count > 0 ? sum / count : 0.0;
-            player['average'] = average;
-          }
-
-          // Sort the grading list according to average
-          if (!_isAscending) {
-            initialGrading.sort((a, b) => b['average'].compareTo(a['average']));
-          } else {
-            initialGrading.sort((a, b) => a['average'].compareTo(b['average']));
-          }
-
-          setState(() {
-            _allGrading = initialGrading;
-            grading = _allGrading
-                .where((player) => _isVisibleByRole(player['username']))
-                .toList();
-          });
-        }
-      } catch (error) {
-        print('Error fetching data: $error');
+    // 2. Refresh from the server in the background.
+    try {
+      final usernamesResponse = await _apiService.getWithCache('usernames',
+          cacheKey: kGradeUsernamesCacheKey);
+      final rankingsResponse = await _apiService.getWithCache('rankings/$user',
+          cacheKey: gradeRankingsCacheKey(user!));
+      if (!mounted || _hasLocalEdits) return;
+      await _applyGradingData(usernamesResponse, rankingsResponse);
+    } catch (error) {
+      print('Error fetching data: $error');
+      if (!shownFromCache && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(_isHebrew
@@ -310,6 +246,140 @@ class _GradePageState extends State<GradePage> {
           ),
         );
       }
+    }
+  }
+
+  /// Build the grading table from the team usernames and this rater's saved
+  /// grades, with grades still waiting to be synced shown on top.
+  Future<void> _applyGradingData(
+    Map<String, dynamic> usernamesResponse,
+    Map<String, dynamic> rankingsResponse,
+  ) async {
+    final queue = await _apiService.getQueueItems();
+    final pending = pendingRankingsBy(user!, queue);
+    if (!mounted) return;
+    if (usernamesResponse['success'] == true &&
+        rankingsResponse['success'] == true) {
+      final List<Map<String, dynamic>> usersWithRoles = [];
+      if (usernamesResponse['users'] is List) {
+        for (final raw in usernamesResponse['users']) {
+          if (raw is! Map) continue;
+          final username = (raw['username'] ?? '').toString();
+          if (username.isEmpty) continue;
+          usersWithRoles.add({
+            'username': username,
+            'role': _normalizeRole(raw['role']),
+          });
+        }
+      } else if (usernamesResponse['usernames'] is List) {
+        for (final raw in usernamesResponse['usernames']) {
+          final username = raw.toString();
+          if (username.isEmpty) continue;
+          usersWithRoles.add({
+            'username': username,
+            'role': 'player',
+          });
+        }
+      }
+
+      _playerRoles = {
+        for (final userEntry in usersWithRoles)
+          userEntry['username'] as String: userEntry['role'] as String
+      };
+
+      // Convert the rankings into a map for easy access
+      Map<String, dynamic> rankingsByUser = {};
+      for (var ranking in rankingsResponse['rankings']) {
+        rankingsByUser[ranking['rated_username']] = ranking;
+      }
+      // Grades saved on this device that the server does not have yet.
+      pending.forEach((rated, values) {
+        final existing = rankingsByUser[rated];
+        rankingsByUser[rated] = <String, dynamic>{
+          if (existing is Map) ...Map<String, dynamic>.from(existing),
+          ...values,
+        };
+      });
+
+      // Prepare the initial grading data, considering all the usernames
+      List<Map<String, dynamic>> initialGrading = [];
+      for (final userEntry in usersWithRoles) {
+        final username = userEntry['username'] as String;
+        // Only "doron" can see players starting with "joker"
+        if (username.startsWith('joker') && user != 'doron') {
+          continue;
+        }
+        // Allow self-ranking only for "doron" or "Moshe"
+        if ((username == 'doron' || username == 'Moshe') && user == username) {
+          // Allow ranking themselves
+        } else if (username == user) {
+          // Other users cannot rank themselves
+          continue;
+        }
+        if (rankingsByUser.containsKey(username)) {
+          // If ranking exists, use it (using new keys param1...param6)
+          initialGrading.add({
+            'username': username,
+            'param1': rankingsByUser[username]['param1'] ?? 0,
+            'param2': rankingsByUser[username]['param2'] ?? 0,
+            'param3': rankingsByUser[username]['param3'] ?? 0,
+            'param4': rankingsByUser[username]['param4'] ?? 0,
+            'param5': rankingsByUser[username]['param5'] ?? 0,
+            'param6': rankingsByUser[username]['param6'] ?? 0,
+          });
+        } else {
+          // Initialize with default values
+          initialGrading.add({
+            'username': username,
+            'param1': 0,
+            'param2': 0,
+            'param3': 0,
+            'param4': 0,
+            'param5': 0,
+            'param6': 0,
+          });
+        }
+      }
+
+      // Compute average for each player
+      for (var player in initialGrading) {
+        double sum = 0;
+        int count = 0;
+        List<String> fields = [
+          'param1',
+          'param2',
+          'param3',
+          'param4',
+          'param5',
+          'param6'
+        ];
+        for (var field in fields) {
+          int grade = player[field];
+          if (grade != null && grade > 0) {
+            sum += grade;
+            count += 1;
+          }
+        }
+        double average = count > 0 ? sum / count : 0.0;
+        player['average'] = average;
+      }
+
+      // Sort the grading list according to average
+      if (!_isAscending) {
+        initialGrading.sort((a, b) => b['average'].compareTo(a['average']));
+      } else {
+        initialGrading.sort((a, b) => a['average'].compareTo(b['average']));
+      }
+
+      _savedGrades = {
+        for (final p in initialGrading) p['username'] as String: _gradesOf(p)
+      };
+      setState(() {
+        _allGrading = initialGrading;
+        grading = _allGrading
+            .where((player) => _isVisibleByRole(player['username']))
+            .toList();
+      });
     }
   }
 
@@ -453,7 +523,8 @@ class _GradePageState extends State<GradePage> {
           bool allGradesValid = fields
               .every((field) => player[field] >= 1 && player[field] <= 10);
           if (allGradesValid) {
-            validGrading.add(player);
+            // Unchanged players are already on the server; skip them.
+            if (_changedSinceSaved(player)) validGrading.add(player);
           } else {
             invalidPlayers.add(player['username']);
           }
@@ -463,78 +534,60 @@ class _GradePageState extends State<GradePage> {
       }
 
       if (validGrading.isEmpty) {
+        // Nothing changed since the last save, or nothing is complete yet.
+        final nothingChanged = invalidPlayers.isEmpty;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_isHebrew
-                ? 'אין ציונים תקינים לשליחה.'
-                : 'No valid grades to submit.'),
-            backgroundColor: Colors.red,
+            content: Text(nothingChanged
+                ? (_isHebrew
+                    ? 'אין שינויים חדשים לשמירה.'
+                    : 'No new changes to save.')
+                : (_isHebrew
+                    ? 'אין ציונים תקינים לשליחה.'
+                    : 'No valid grades to submit.')),
+            backgroundColor: nothingChanged ? Colors.blueGrey : Colors.red,
             duration: Duration(seconds: 3),
           ),
         );
         return;
       }
 
-      final response = await _apiService.post('rankings', {
-        'rater_username': user,
-        'rankings': validGrading,
-      });
-
-      if (response['success']) {
-        String successMessage = _isHebrew
-            ? 'הציונים נשלחו בהצלחה!'
-            : 'Grading submitted successfully!';
-        if (invalidPlayers.isNotEmpty) {
-          successMessage += _isHebrew
-              ? '\nשחקנים שלא נשלחו בשל ציונים חלקיים: ${invalidPlayers.join(', ')}.'
-              : '\nPlayers not submitted due to incomplete grades: ${invalidPlayers.join(', ')}.';
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(successMessage),
-            backgroundColor: Colors.orange,
-            duration: Duration(seconds: 6),
-          ),
-        );
-
-        List<bool> results = await Future.wait([
-          RankingsService.fetchAndCachePlayerRankingsForUser(user!),
-          RankingsService.fetchAndCacheOverallPlayerRankings(),
-        ]);
-
-        if (!results[0]) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_isHebrew
-                  ? 'נכשל עדכון דירוגי שחקנים במטמון.'
-                  : 'Failed to update cached player rankings.'),
-              backgroundColor: Colors.red,
-              duration: Duration(seconds: 3),
-            ),
-          );
-        }
-        if (!results[1]) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_isHebrew
-                  ? 'נכשל עדכון דירוג כולל במטמון.'
-                  : 'Failed to update cached overall player rankings.'),
-              backgroundColor: Colors.red,
-              duration: Duration(seconds: 3),
-            ),
-          );
-        }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_isHebrew
-                ? 'נכשלת השליחה. אנא נסה שוב.'
-                : 'Failed to submit grading. Please try again.'),
-            backgroundColor: Colors.red,
-            duration: Duration(seconds: 3),
-          ),
-        );
+      // Save on this device first; the server gets it in the background.
+      // Grades by the same rater replace each other, newest grade winning.
+      await _apiService.enqueueWrite(
+        'POST',
+        'rankings',
+        {
+          'rater_username': user,
+          'rankings': validGrading,
+        },
+        mergeKey: 'rankings:$user',
+        mergeListField: 'rankings',
+        mergeIdField: 'username',
+      );
+      await RankingsService.applyLocalRankings(user!, validGrading);
+      for (final p in validGrading) {
+        _savedGrades[p['username'] as String] = _gradesOf(p);
       }
+      _hasLocalEdits = false;
+
+      String successMessage = _isHebrew
+          ? 'הציונים נשמרו! הם נשלחים לשרת ברקע.'
+          : 'Grades saved! Sending to the server in the background.';
+      if (invalidPlayers.isNotEmpty) {
+        successMessage += _isHebrew
+            ? '\nשחקנים שלא נשלחו בשל ציונים חלקיים: ${invalidPlayers.join(', ')}.'
+            : '\nPlayers not submitted due to incomplete grades: ${invalidPlayers.join(', ')}.';
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(successMessage),
+          backgroundColor:
+              invalidPlayers.isNotEmpty ? Colors.orange : Colors.green,
+          duration: Duration(seconds: invalidPlayers.isNotEmpty ? 6 : 3),
+        ),
+      );
     } catch (error) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -668,6 +721,8 @@ class _GradePageState extends State<GradePage> {
   }
 
   void _updatePlayerAverage(Map<String, dynamic> player) {
+    // Called on every grade change made on screen.
+    _hasLocalEdits = true;
     double sum = 0;
     int count = 0;
     List<String> fields = [

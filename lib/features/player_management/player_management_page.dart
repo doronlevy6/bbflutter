@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
+import '../../services/pending_changes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../widgets/basketball_spinner.dart';
 import 'dart:async';
@@ -52,7 +53,14 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   String? _preloadUpdatedAt;
 
   StreamSubscription<bool>? _syncSub;
+  StreamSubscription<void>? _queueSub;
+  StreamSubscription<Map<String, dynamic>>? _syncedSub;
+  StreamSubscription<Map<String, dynamic>>? _rejectedSub;
   bool _isSyncing = false;
+
+  // Last player list from the server or cache, before pending players are
+  // added on top.
+  Map<String, dynamic>? _lastPlayersData;
 
   @override
   void initState() {
@@ -69,6 +77,20 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         });
       }
     });
+    // Show queue changes (new pending player, cancelled one) at once.
+    _queueSub = apiService.onQueueChanged.listen((_) {
+      final data = _lastPlayersData;
+      if (data != null) _processPlayersData(data);
+    });
+    // Once the server has (or refused) a new player, show the server's list.
+    void refreshOnPlayerSync(Map<String, dynamic> item) {
+      if (item['endpoint'] == 'add-player' && mounted) {
+        fetchPlayers(cacheFirst: false);
+      }
+    }
+
+    _syncedSub = apiService.onSynced.listen(refreshOnPlayerSync);
+    _rejectedSub = apiService.onRejected.listen(refreshOnPlayerSync);
   }
 
   Future<void> _checkAccess() async {
@@ -128,7 +150,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     });
   }
 
-  Future<void> fetchPlayers() async {
+  Future<void> fetchPlayers({bool cacheFirst = true}) async {
     if (accessDenied) return;
 
     final prefs = await SharedPreferences.getInstance();
@@ -137,12 +159,14 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         teamId == null ? 'cache_players' : 'cache_players_team_$teamId';
 
     // 1. Try Cache Immediately
-    final cached = await apiService.getFromCacheOnly(cacheKey);
-    if (cached != null && cached['success'] == true && mounted) {
-      _processPlayersData(cached);
-      setState(() => isLoading = false);
-    } else {
-      setState(() => isLoading = true);
+    if (cacheFirst) {
+      final cached = await apiService.getFromCacheOnly(cacheKey);
+      if (cached != null && cached['success'] == true && mounted) {
+        await _processPlayersData(cached);
+        if (mounted) setState(() => isLoading = false);
+      } else if (mounted) {
+        setState(() => isLoading = true);
+      }
     }
 
     // 2. Fetch Network (Background update)
@@ -150,7 +174,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
       final response =
           await apiService.getWithCache('players', cacheKey: cacheKey);
       if (mounted && response['success'] == true) {
-        _processPlayersData(response);
+        await _processPlayersData(response);
       } else if (mounted && players.isEmpty) {
         _showError(response['message']);
       }
@@ -166,9 +190,17 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     }
   }
 
-  void _processPlayersData(Map<String, dynamic> data) {
+  /// Show [data] (server or cache) with players still waiting to be synced
+  /// added on top.
+  Future<void> _processPlayersData(Map<String, dynamic> data) async {
+    _lastPlayersData = data;
+    final queue = await apiService.getQueueItems();
+    if (!mounted) return;
     setState(() {
-      players = data['users'];
+      players = applyPendingPlayers(
+        data['users'] as List<dynamic>? ?? const [],
+        queue,
+      );
       _playersFromCache = data['_cached'] == true;
       // Initialize role maps
       playerRoles.clear();
@@ -244,15 +276,18 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
           selectedUsernames.indexOf(a).compareTo(selectedUsernames.indexOf(b)));
 
       if (usernamesToEnlist.isNotEmpty || usernamesToUnenlist.isNotEmpty) {
+        // Queued variants: sent directly when nothing is pending, otherwise
+        // queued behind earlier changes (for example a player that was just
+        // added) so the server receives them in order.
         if (usernamesToEnlist.isNotEmpty) {
-          await apiService.post('enlist-users', {
+          await apiService.postQueued('enlist-users', {
             'usernames': usernamesToEnlist,
             'isTierMethod': false,
           });
         }
 
         if (usernamesToUnenlist.isNotEmpty) {
-          await apiService.post('delete-enlist', {
+          await apiService.postQueued('delete-enlist', {
             'usernames': usernamesToUnenlist,
             'isTierMethod': false,
           });
@@ -261,7 +296,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
       // Update roles if there are changes
       if (roleUpdates.isNotEmpty) {
-        await apiService.put('update-player-roles', {
+        await apiService.putQueued('update-player-roles', {
           'roleUpdates': roleUpdates,
         });
         await _invalidateTeamSummaryCache();
@@ -534,22 +569,28 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                         _showError('Username is required');
                         return;
                       }
+                      if (players.any((p) =>
+                          (p['username'] ?? '').toString() == username)) {
+                        _showError('Username already exists in the team');
+                        return;
+                      }
 
                       try {
-                        final response = await apiService.post('add-player', {
+                        // Shown in the list at once; sent to the server in
+                        // the background. If the server refuses (for example
+                        // the name is taken in another team) a message appears
+                        // and the player is removed from the list.
+                        await apiService.enqueueWrite('POST', 'add-player', {
                           'username': username,
                           'email': email,
                           'password': password.isNotEmpty ? password : null,
                           'role': selectedRole,
                         });
-                        if (response['success']) {
-                          Navigator.pop(context);
-                          _showSuccess('Player added successfully');
-                          await _invalidateTeamSummaryCache();
-                          await fetchPlayers();
-                        } else {
-                          _showError(response['message']);
-                        }
+                        if (!mounted) return;
+                        Navigator.pop(context);
+                        _showSuccess(
+                            'Player added. Syncing to the server in the background.');
+                        await _invalidateTeamSummaryCache();
                       } catch (e) {
                         _showError('Error adding player: $e');
                       }
@@ -562,7 +603,25 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     );
   }
 
+  /// A player added on this device that the server does not have yet.
+  bool _isPendingPlayer(String username) => players.any((p) =>
+      p is Map && p['username'] == username && p['_pending'] == true);
+
+  void _showPendingPlayerNotice() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+            'This player is still being saved on the server. Try again in a moment.'),
+        backgroundColor: Colors.orange,
+      ),
+    );
+  }
+
   Future<void> _editPlayer(Map<String, dynamic> player) async {
+    if (_isPendingPlayer((player['username'] ?? '').toString())) {
+      _showPendingPlayerNotice();
+      return;
+    }
     final usernameController = TextEditingController(text: player['username']);
     final emailController = TextEditingController(text: player['email']);
     final passwordController =
@@ -716,6 +775,10 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   }
 
   Future<void> _deletePlayer(String username) async {
+    if (_isPendingPlayer(username)) {
+      _showPendingPlayerNotice();
+      return;
+    }
     // Confirmation Logic Removed for Brevity in this specific edit, assuming standard delete flow
     // ... (Keeping it simple for this file overwrite to focus on new features)
     // Actually, safer to keep user confirmation.
@@ -2026,6 +2089,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   @override
   void dispose() {
     _syncSub?.cancel();
+    _queueSub?.cancel();
+    _syncedSub?.cancel();
+    _rejectedSub?.cancel();
     super.dispose();
   }
 
@@ -2157,6 +2223,12 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                 ),
               ),
             ),
+            if (player['_pending'] == true)
+              Tooltip(
+                message: 'Saved on this device, syncing to the server',
+                child: Icon(Icons.cloud_upload_outlined,
+                    size: 14, color: Colors.orange[700]),
+              ),
             Tooltip(
               message: 'Role: $roleLabel (tap to cycle)',
               child: IconButton(
@@ -2551,7 +2623,11 @@ class PlayerFinancialDialog extends StatefulWidget {
 class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
   bool loading = true;
   bool _isRefreshingData = false;
+  // What is shown: server/cache data with pending changes applied on top.
   Map<String, dynamic>? data;
+  // Last data from the server or cache, before pending changes.
+  Map<String, dynamic>? _baseData;
+  StreamSubscription<void>? _queueSub;
   String errorMessage = '';
   bool fromCache = false;
   int pendingQueue = 0;
@@ -2653,6 +2729,30 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
         _fetchData(preferCache: false, keepDialogVisible: true);
       }
     });
+    // Re-apply pending changes whenever the queue changes (added, sent,
+    // cancelled, refused), without waiting for the server.
+    _queueSub = widget.apiService.onQueueChanged.listen((_) {
+      _reapplyPending();
+      _loadQueueStats();
+    });
+  }
+
+  /// Show [base] (server or cache data) with this player's pending payments
+  /// and deletes applied on top.
+  Future<void> _applyFinancialData(Map<String, dynamic> base) async {
+    _baseData = base;
+    final queue = await widget.apiService.getQueueItems();
+    if (!mounted) return;
+    setState(() {
+      data = applyPendingFinancials(base, widget.username, queue);
+      fromCache = base['_cached'] == true;
+      lastServerRefreshAt = base['_cache_updated_at'] as String?;
+    });
+  }
+
+  Future<void> _reapplyPending() async {
+    final base = _baseData;
+    if (base != null) await _applyFinancialData(base);
   }
 
   Future<void> _initLiveUpdates() async {
@@ -2779,14 +2879,10 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     if (preferCache) {
       final cached = await widget.apiService.getFromCacheOnly(cacheKey);
       if (cached != null && cached['success'] == true && mounted) {
-        setState(() {
-          data = cached;
-          fromCache = true;
-          lastServerRefreshAt = cached['_cache_updated_at'] as String?;
-          if (!shouldKeepVisible) {
-            loading = false;
-          }
-        });
+        await _applyFinancialData(cached);
+        if (mounted && !shouldKeepVisible) {
+          setState(() => loading = false);
+        }
       }
     }
 
@@ -2796,11 +2892,7 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           'finance/player-financials/${widget.username}?ts=$ts',
           cacheKey: cacheKey);
       if (response['success'] == true) {
-        setState(() {
-          data = response;
-          fromCache = response['_cached'] == true;
-          lastServerRefreshAt = response['_cache_updated_at'] as String?;
-        });
+        await _applyFinancialData(response);
       } else {
         if (data == null) {
           setState(() {
@@ -2849,10 +2941,17 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
         _isDeletingRecord) {
       return;
     }
+    final amount = int.tryParse(amountController.text.trim());
+    if (amount == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Enter the amount as a whole number'),
+          backgroundColor: Colors.red));
+      return;
+    }
     setState(() {
       _isSubmittingPayment = true;
       _lastPaymentStatus = 'saving';
-      _lastPaymentMessage = 'Sending payment to database...';
+      _lastPaymentMessage = 'Saving payment...';
       _lastPaymentTraceId = null;
       _lastPaymentEmailStatus = null;
       _lastPaymentAtIso = DateTime.now().toIso8601String();
@@ -2861,71 +2960,30 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
       final paymentPayload = {
         'username': widget.username,
         'client_payment_id': _generateClientPaymentId(),
-        'amount': int.tryParse(amountController.text) ?? 0,
+        'amount': amount,
         'method': paymentMethod,
         'notes': notesController.text,
       };
       debugPrint(
-        '[payment:add] sending payload for ${widget.username}: $paymentPayload',
+        '[payment:add] queueing payload for ${widget.username}: $paymentPayload',
       );
-      final response = await widget.apiService
-          .postQueued('finance/add-payment', paymentPayload);
-      debugPrint('[payment:add] response for ${widget.username}: $response');
-      if (response['success'] == true) {
-        amountController.clear();
-        notesController.clear();
-        final queued = response['queued'] == true;
-        final emailStatus = response['email_status'] as String?;
-        String emailHint = '';
-        if (!queued) {
-          if (emailStatus == 'sent') {
-            emailHint = ' | confirmation email sent';
-          } else if (emailStatus == 'skipped') {
-            emailHint = ' | no email sent (missing player email / SMTP)';
-          } else if (emailStatus == 'failed') {
-            emailHint = ' | email send failed';
-          } else if (emailStatus == 'pending') {
-            emailHint = ' | confirmation email is being sent';
-          }
-        }
-        final traceId = response['trace_id']?.toString();
-        await _persistLastPaymentDebug(
-          status: queued ? 'queued' : 'success',
-          message: queued
-              ? 'Saved offline, waiting for sync'
-              : 'Payment saved in database',
-          queued: queued,
-          traceId: traceId,
-          emailStatus: emailStatus,
-        );
-        if (mounted) {
-          setState(() => _isSubmittingPayment = false);
-        }
-        if (!queued) {
-          await _fetchData(preferCache: false, keepDialogVisible: true);
-        } else {
-          await _loadQueueStats();
-        }
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(queued
-                ? 'Payment saved offline, will sync later'
-                : 'Payment saved in database!$emailHint'),
-            backgroundColor: queued ? Colors.orange : Colors.green));
-      } else {
-        final traceId = response['trace_id']?.toString();
-        final failureMessage =
-            response['message']?.toString() ?? 'Payment failed';
-        await _persistLastPaymentDebug(
-          status: 'failed',
-          message: failureMessage,
-          queued: false,
-          traceId: traceId,
-          emailStatus: response['email_status']?.toString(),
-        );
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(response['message'] ?? 'Failed'),
-            backgroundColor: Colors.red));
-      }
+      // Saved on this device and shown in the balance at once; sent to the
+      // server in the background. client_payment_id makes a resend safe.
+      await widget.apiService
+          .enqueueWrite('POST', 'finance/add-payment', paymentPayload);
+      amountController.clear();
+      notesController.clear();
+      await _persistLastPaymentDebug(
+        status: 'queued',
+        message: 'Saved on this device, syncing to the server',
+        queued: true,
+      );
+      await _reapplyPending();
+      await _loadQueueStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Payment saved. Syncing to the server in the background.'),
+          backgroundColor: Colors.green));
     } catch (e) {
       await _persistLastPaymentDebug(
         status: 'error',
@@ -2939,7 +2997,10 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     }
   }
 
-  Future<void> _deleteInfo(String type, int id) async {
+  Future<void> _deleteInfo(Map<String, dynamic> item) async {
+    final String type = item['type'] as String;
+    final String? queueId = item['queue_id'] as String?;
+    final int? id = item['id'] as int?;
     // Confirm
     bool? confirm = await showDialog(
         context: context,
@@ -2960,13 +3021,26 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
 
     if (confirm != true) return;
 
+    // A payment that has not reached the server yet: just cancel it locally.
+    if (queueId != null) {
+      final removed = await widget.apiService.removeFromQueue(queueId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(removed
+              ? 'Pending payment cancelled'
+              : 'This payment is being sent to the server right now. Try again in a moment.'),
+          backgroundColor: removed ? Colors.green : Colors.orange));
+      return;
+    }
+    if (id == null) return;
+
     try {
       setState(() {
         _isDeletingRecord = true;
         _lastPaymentStatus = 'deleting';
         _lastPaymentMessage = type == 'payment'
-            ? 'Deleting payment from database...'
-            : 'Deleting game charge from database...';
+            ? 'Deleting payment...'
+            : 'Deleting game charge...';
         _lastPaymentTraceId = null;
         _lastPaymentEmailStatus = null;
         _lastPaymentAtIso = DateTime.now().toIso8601String();
@@ -2975,43 +3049,22 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           ? 'finance/delete-payment/$id'
           : 'finance/delete-attendance/$id';
 
-      final response = await widget.apiService.deleteQueued(endpoint);
-
-      if (response['success'] == true) {
-        final queued = response['queued'] == true;
-        await _persistLastPaymentDebug(
-          status: queued ? 'queued' : 'success',
-          message: queued
-              ? 'Delete saved offline, waiting for sync'
-              : type == 'payment'
-                  ? 'Payment deleted in database'
-                  : 'Game charge deleted in database',
-          queued: queued,
-          traceId: response['trace_id']?.toString(),
-        );
-        if (mounted) {
-          setState(() => _isDeletingRecord = false);
-        }
-        if (!queued) {
-          await _fetchData(preferCache: false, keepDialogVisible: true);
-        } else {
-          await _loadQueueStats();
-        }
-        if (queued) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('Deletion queued (offline)'),
-              backgroundColor: Colors.orange));
-        }
-      } else {
-        await _persistLastPaymentDebug(
-          status: 'failed',
-          message: response['message']?.toString() ?? 'Delete failed',
-          queued: false,
-          traceId: response['trace_id']?.toString(),
-        );
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(response['message'] ?? 'Failed')));
-      }
+      // Removed from the balance at once; sent to the server in the background.
+      await widget.apiService.enqueueWrite('DELETE', endpoint, null,
+          meta: {'username': widget.username});
+      await _persistLastPaymentDebug(
+        status: 'queued',
+        message: 'Delete saved on this device, syncing to the server',
+        queued: true,
+      );
+      await _reapplyPending();
+      await _loadQueueStats();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(type == 'payment'
+              ? 'Payment deleted. Syncing to the server in the background.'
+              : 'Game charge deleted. Syncing to the server in the background.'),
+          backgroundColor: Colors.green));
     } catch (e) {
       await _persistLastPaymentDebug(
         status: 'error',
@@ -3077,7 +3130,10 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           'date': p['date'],
           'amount': p['amount'],
           'desc': 'Payment (${p['method']})',
-          'id': p['payment_id']
+          'id': p['payment_id'],
+          // Set for payments saved on this device but not on the server yet.
+          'queue_id': p['_queue_id'],
+          'pending': p['_pending'] == true,
         });
       }
     }
@@ -3160,7 +3216,9 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
                                 color: isPayment ? Colors.blue : Colors.orange,
                               ),
                               title: Text(item['desc']),
-                              subtitle: Text(_formatDate(item['date'])),
+                              subtitle: Text(item['pending'] == true
+                                  ? '${_formatDate(item['date'])} · syncing to server'
+                                  : _formatDate(item['date'])),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -3180,8 +3238,7 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
                                     onPressed: _isSubmittingPayment ||
                                             _isDeletingRecord
                                         ? null
-                                        : () => _deleteInfo(
-                                            item['type'], item['id']),
+                                        : () => _deleteInfo(item),
                                   )
                                 ],
                               ),
@@ -3417,6 +3474,7 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
   @override
   void dispose() {
     _syncSub?.cancel();
+    _queueSub?.cancel();
     _liveRefreshTimer?.cancel();
     if (_teamId != null) {
       _socket?.emit('leaveTeam', {'team_id': _teamId});
