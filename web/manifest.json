@@ -1,11 +1,13 @@
 {
-    "name": "bbapp",
-    "short_name": "bbapp",
+    "name": "Baller",
+    "short_name": "Baller",
+    "id": ".",
     "start_url": ".",
+    "scope": ".",
     "display": "standalone",
-    "background_color": "#hexcode",
-    "theme_color": "#hexcode",
-    "description": "A new Flutter project.",
+    "background_color": "#fafafa",
+    "theme_color": "#2e7d32",
+    "description": "Manage basketball games, teams, payments, and player rankings.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
