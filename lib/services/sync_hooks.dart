@@ -85,17 +85,33 @@ class SyncHooks {
     }
   }
 
-  static void _onRejected(Map<String, dynamic> item) {
-    final reason = item['failed_reason']?.toString() ?? 'unknown error';
-    final message = 'Not saved on the server: ${describeQueueItem(item)}. '
-        'Reason: $reason';
+  /// Tell the user, in the app's language, that the server refused a change.
+  static Future<void> _showRejected(Map<String, dynamic> item) async {
+    bool isHebrew = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      isHebrew = prefs.getBool('isHebrew') ?? false;
+    } catch (_) {}
+    final reason = item['failed_reason']?.toString() ??
+        (isHebrew ? 'שגיאה לא ידועה' : 'unknown error');
+    final message = isHebrew
+        ? 'לא נשמר בשרת: ${describeQueueItem(item, hebrew: true)}. סיבה: $reason'
+        : 'Not saved on the server: ${describeQueueItem(item)}. '
+            'Reason: $reason';
     rootScaffoldMessengerKey.currentState?.showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Directionality(
+          textDirection: isHebrew ? TextDirection.rtl : TextDirection.ltr,
+          child: Text(message),
+        ),
         backgroundColor: Colors.red[700],
         duration: const Duration(seconds: 8),
       ),
     );
+  }
+
+  static void _onRejected(Map<String, dynamic> item) {
+    unawaited(_showRejected(item));
     // The local copy no longer shows the change; pull the real server state.
     _onSynced(item);
   }

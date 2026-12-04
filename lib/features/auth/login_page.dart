@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../config/theme.dart';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/api_service.dart';
@@ -342,9 +343,60 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
+  Widget _buildLanguageToggle() {
+    Widget option(String label, bool hebrew) {
+      final bool active = _isHebrew == hebrew;
+      return Material(
+        color: active ? AppTheme.primaryGreen : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () {
+            setState(() {
+              _isHebrew = hebrew;
+            });
+            _updateLanguagePreference(hebrew);
+          },
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active ? Colors.white : AppTheme.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.88),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          option('עברית', true),
+          const SizedBox(width: 2),
+          option('English', false),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Directionality(
+      textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+      backgroundColor: AppTheme.backgroundLight,
       body: Container(
         decoration: BoxDecoration(
           image: DecorationImage(
@@ -363,45 +415,30 @@ class _LoginPageState extends State<LoginPage> {
             children: [
               // השורה קבועה בראש העמוד
               Container(
-                padding: EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+                padding: EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    // בחירת שפה בצד שמאל
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Image.asset('assets/images/us-flag.png',
-                            width: 30, height: 30),
-                        Transform.scale(
-                          scale: 0.7,
-                          child: Switch(
-                            value: _isHebrew,
-                            onChanged: (value) {
-                              setState(() {
-                                _isHebrew = value;
-                              });
-                              _updateLanguagePreference(value);
-                            },
-                            activeColor: Colors.blueGrey,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                          ),
-                        ),
-                        Image.asset('assets/images/il-flag.png',
-                            width: 30, height: 30),
-                      ],
-                    ),
+                    _buildLanguageToggle(),
                     // כפתור "צור קבוצה חדשה" בצד ימין
                     TextButton.icon(
                       onPressed: _openCreateTeamDialog,
                       icon: Icon(Icons.add_circle_outline, color: Colors.white),
                       label: Text(
                         texts['createNewTeam']!,
-                        style: TextStyle(color: Colors.white),
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       style: TextButton.styleFrom(
-                        backgroundColor: Colors.green[500],
+                        backgroundColor: AppTheme.appBarGreen,
+                        minimumSize: Size(0, 48),
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
                   ],
@@ -416,30 +453,52 @@ class _LoginPageState extends State<LoginPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        SizedBox(height: 20),
+                        SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Image.asset('assets/images/basketball.png',
+                                width: 44, height: 44),
+                            SizedBox(width: 10),
+                            Text(
+                              'Baller',
+                              style: TextStyle(
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.primaryDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 2),
                         Center(
                           child: Text(
                             _isRegister
                                 ? texts['titleRegister']!
                                 : texts['titleLogin']!,
                             style: TextStyle(
-                              fontSize: 28,
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
+                              fontSize: 19,
+                              color: AppTheme.textPrimary,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                        SizedBox(height: 20),
+                        SizedBox(height: 16),
                         // כרטיס הטופס
-                        Card(
-                          color: Colors.white.withOpacity(0.1),
-                          elevation: 4,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(26),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.14),
+                                blurRadius: 30,
+                                offset: Offset(0, 10),
+                              ),
+                            ],
                           ),
-                          margin: EdgeInsets.symmetric(horizontal: 8),
                           child: Padding(
-                            padding: EdgeInsets.all(24),
+                            padding: EdgeInsets.fromLTRB(20, 22, 20, 14),
                             child: Column(
                               children: [
                                 TextField(
@@ -488,9 +547,10 @@ class _LoginPageState extends State<LoginPage> {
                                     SizedBox(height: 16),
                                     Text(
                                       _isHebrew
-                                          ? ":בחר סוג קבוצה"
+                                          ? "בחר סוג קבוצה:"
                                           : "Select Team Type:",
                                       style: TextStyle(
+                                          fontSize: 16,
                                           fontWeight: FontWeight.bold),
                                     ),
                                     SizedBox(height: 10),
@@ -520,7 +580,7 @@ class _LoginPageState extends State<LoginPage> {
                                             ),
                                             label: Text(
                                               _isHebrew ? "כדורגל" : "Soccer",
-                                              style: TextStyle(fontSize: 12),
+                                              style: TextStyle(fontSize: 15),
                                             ),
                                             style: ElevatedButton.styleFrom(
                                               backgroundColor:
@@ -554,7 +614,7 @@ class _LoginPageState extends State<LoginPage> {
                                               _isHebrew
                                                   ? "כדורסל"
                                                   : "Basketball",
-                                              style: TextStyle(fontSize: 12),
+                                              style: TextStyle(fontSize: 15),
                                             ),
                                             style: ElevatedButton.styleFrom(
                                               backgroundColor:
@@ -616,7 +676,8 @@ class _LoginPageState extends State<LoginPage> {
                                     child: Text(
                                       _errorMessage,
                                       style: TextStyle(
-                                        color: Colors.red,
+                                        fontSize: 15,
+                                        color: AppTheme.danger,
                                         fontWeight: FontWeight.bold,
                                       ),
                                       textAlign: TextAlign.center,
@@ -631,13 +692,14 @@ class _LoginPageState extends State<LoginPage> {
                                             ? _handleRegister
                                             : _handleLogin,
                                     style: ElevatedButton.styleFrom(
+                                      minimumSize: Size(0, 56),
                                       padding:
-                                          EdgeInsets.symmetric(vertical: 16.0),
+                                          EdgeInsets.symmetric(vertical: 14.0),
                                       shape: RoundedRectangleBorder(
                                         borderRadius:
-                                            BorderRadius.circular(8.0),
+                                            BorderRadius.circular(18.0),
                                       ),
-                                      backgroundColor: Colors.green,
+                                      backgroundColor: AppTheme.primaryGreen,
                                       foregroundColor: Colors.white,
                                     ),
                                     child: _isLoading
@@ -649,8 +711,8 @@ class _LoginPageState extends State<LoginPage> {
                                                 ? texts['titleRegister']!
                                                 : texts['titleLogin']!,
                                             style: TextStyle(
-                                              fontSize: 18,
-                                              fontWeight: FontWeight.bold,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w800,
                                               color: Colors.white,
                                             ),
                                           ),
@@ -678,8 +740,9 @@ class _LoginPageState extends State<LoginPage> {
                                         ? texts['alreadyHaveAccount']!
                                         : texts['dontHaveAccount']!,
                                     style: TextStyle(
-                                      color: Colors.white,
+                                      color: AppTheme.primaryDark,
                                       fontSize: 16,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                     textAlign: TextAlign.center,
                                   ),
@@ -698,6 +761,7 @@ class _LoginPageState extends State<LoginPage> {
           ),
         ),
       ),
+    ),
     );
   }
 }

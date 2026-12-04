@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 
+import '../../config/theme.dart';
+
 class DrawPage extends StatefulWidget {
   @override
   State<DrawPage> createState() => _DrawPageState();
@@ -14,7 +16,7 @@ class DrawPage extends StatefulWidget {
 class _DrawPageState extends State<DrawPage> {
   final Random _random = Random();
 
-  bool _isHebrew = true;
+  bool _isHebrew = false;
   bool _isLoading = true;
   bool _isWheel1Spinning = false;
   bool _isWheel2Spinning = false;
@@ -37,12 +39,15 @@ class _DrawPageState extends State<DrawPage> {
 
   ButtonStyle _primaryButtonStyle(BuildContext context) {
     return ElevatedButton.styleFrom(
-      backgroundColor: Colors.green[700],
+      backgroundColor: AppTheme.primaryGreen,
       foregroundColor: Colors.white,
-      disabledBackgroundColor: Colors.grey[400],
-      disabledForegroundColor: Colors.white70,
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      textStyle: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      disabledBackgroundColor: AppTheme.outlineSoft,
+      disabledForegroundColor: AppTheme.textSecondary,
+      elevation: 0,
+      minimumSize: Size(64, 54),
+      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      textStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
     );
   }
 
@@ -81,7 +86,7 @@ class _DrawPageState extends State<DrawPage> {
 
   Future<void> _initializePage() async {
     final prefs = await SharedPreferences.getInstance();
-    final isHebrew = prefs.getBool('isHebrew') ?? true;
+    final isHebrew = prefs.getBool('isHebrew') ?? false;
 
     if (!mounted) return;
 
@@ -151,20 +156,20 @@ class _DrawPageState extends State<DrawPage> {
     return Container(
       width: double.infinity,
       margin: EdgeInsets.only(bottom: 10),
-      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: accentColor.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        color: accentColor.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: accentColor.withValues(alpha: 0.25)),
       ),
       child: Row(
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -185,9 +190,9 @@ class _DrawPageState extends State<DrawPage> {
                 Text(
                   label,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: Colors.black54,
+                    color: AppTheme.textSecondary,
                   ),
                 ),
                 SizedBox(height: 2),
@@ -196,9 +201,9 @@ class _DrawPageState extends State<DrawPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 19,
                     fontWeight: FontWeight.w800,
-                    color: Colors.black87,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
               ],
@@ -215,72 +220,69 @@ class _DrawPageState extends State<DrawPage> {
   }) {
     return Container(
       width: min(420, MediaQuery.of(context).size.width - 68),
-      padding: EdgeInsets.all(14),
+      padding: EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
           colors: [
-            Color(0xFFFFF8E1),
-            Color(0xFFFFE0B2),
-            Color(0xFFE8F5E9),
+            Colors.white,
+            AppTheme.mintTint,
           ],
         ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.orange.withValues(alpha: 0.45)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 14,
-            offset: Offset(0, 7),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.outlineSoft),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.sports_basketball, color: Colors.deepOrange[700]),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _isHebrew ? 'תוצאות הגרלת כדורסל' : 'Basketball Draw Results',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.brown[800],
+      child: Directionality(
+        textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.sports_basketball, color: AppTheme.primaryGreen),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _isHebrew
+                        ? 'תוצאות הגרלת כדורסל'
+                        : 'Basketball Draw Results',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.primaryDark,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          SizedBox(height: 12),
-          _buildResultRow(
-            icon: Icons.event_seat,
-            label: _wheel1Title.trim(),
-            value: firstResult,
-            accentColor: Colors.deepOrange,
-          ),
-          if (secondResult != null)
+              ],
+            ),
+            SizedBox(height: 12),
             _buildResultRow(
-              icon: Icons.sports_basketball,
-              extraIcon: Icons.checkroom,
-              label: _wheel2Title.trim(),
-              value: secondResult,
-              accentColor: Colors.green,
+              icon: Icons.event_seat,
+              label: _wheel1Title.trim(),
+              value: firstResult,
+              accentColor: AppTheme.warning,
             ),
-          SizedBox(height: 2),
-          Text(
-            _isHebrew ? 'בהצלחה במשחק' : 'Good luck in the game',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Colors.brown[600],
+            if (secondResult != null)
+              _buildResultRow(
+                icon: Icons.sports_basketball,
+                extraIcon: Icons.checkroom,
+                label: _wheel2Title.trim(),
+                value: secondResult,
+                accentColor: AppTheme.primaryGreen,
+              ),
+            SizedBox(height: 2),
+            Text(
+              _isHebrew ? 'בהצלחה במשחק' : 'Good luck in the game',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -330,17 +332,21 @@ class _DrawPageState extends State<DrawPage> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return Directionality(
+          textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+          child: AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Row(
             children: [
-              Icon(Icons.emoji_events, color: Colors.amber[700]),
+              Icon(Icons.emoji_events, color: AppTheme.warning),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   _isHebrew ? 'תוצאות ההגרלה' : 'Draw Results',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary),
                 ),
               ),
             ],
@@ -386,6 +392,7 @@ class _DrawPageState extends State<DrawPage> {
               style: _primaryButtonStyle(context),
             ),
           ],
+          ),
         );
       },
     );
@@ -478,7 +485,10 @@ class _DrawPageState extends State<DrawPage> {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (dialogContext, setDialogState) {
-            return AlertDialog(
+            return Directionality(
+              textDirection:
+                  _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+              child: AlertDialog(
               title: Text(_isHebrew ? 'הגדרות הגרלה' : 'Draw Settings'),
               content: SizedBox(
                 width: min(
@@ -494,7 +504,6 @@ class _DrawPageState extends State<DrawPage> {
                         controller: titleController,
                         decoration: InputDecoration(
                           labelText: _isHebrew ? 'כותרת ראשית' : 'Main title',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                       SizedBox(height: 12),
@@ -502,7 +511,6 @@ class _DrawPageState extends State<DrawPage> {
                         controller: subtitleController,
                         decoration: InputDecoration(
                           labelText: _isHebrew ? 'כותרת משנה' : 'Subtitle',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                       SizedBox(height: 12),
@@ -511,7 +519,6 @@ class _DrawPageState extends State<DrawPage> {
                         decoration: InputDecoration(
                           labelText:
                               _isHebrew ? 'שם הגרלה 1' : 'First draw name',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                       SizedBox(height: 12),
@@ -520,7 +527,6 @@ class _DrawPageState extends State<DrawPage> {
                         decoration: InputDecoration(
                           labelText:
                               _isHebrew ? 'שם הגרלה 2' : 'Second draw name',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                       SizedBox(height: 12),
@@ -549,7 +555,10 @@ class _DrawPageState extends State<DrawPage> {
                               _isHebrew
                                   ? 'מספר קבוצות / אפשרויות'
                                   : 'Number of teams / options',
-                              style: TextStyle(fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary),
                             ),
                           ),
                           IconButton(
@@ -562,9 +571,15 @@ class _DrawPageState extends State<DrawPage> {
                                 : null,
                             icon: Icon(Icons.remove_circle_outline),
                           ),
-                          Text('${optionControllers.length}',
-                              style: TextStyle(
-                                  fontSize: 18, fontWeight: FontWeight.bold)),
+                          SizedBox(
+                            width: 32,
+                            child: Text('${optionControllers.length}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.textPrimary)),
+                          ),
                           IconButton(
                             onPressed: () {
                               setDialogState(() {
@@ -589,7 +604,6 @@ class _DrawPageState extends State<DrawPage> {
                                 labelText: _isHebrew
                                     ? 'שם קבוצה ${index + 1}'
                                     : 'Team name ${index + 1}',
-                                border: OutlineInputBorder(),
                               ),
                             ),
                           );
@@ -663,6 +677,7 @@ class _DrawPageState extends State<DrawPage> {
                   style: _primaryButtonStyle(context),
                 ),
               ],
+              ),
             );
           },
         );
@@ -690,16 +705,20 @@ class _DrawPageState extends State<DrawPage> {
   }) {
     final disabled = options.isEmpty || onSpin == null;
 
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    return Container(
+      width: double.infinity,
+      decoration: AppTheme.cardDecoration(radius: 22),
       child: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
             Text(
               title,
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary),
             ),
             SizedBox(height: 12),
             SizedBox(
@@ -713,7 +732,7 @@ class _DrawPageState extends State<DrawPage> {
                     child: Icon(
                       Icons.arrow_drop_down,
                       size: 48,
-                      color: Colors.red[700],
+                      color: AppTheme.danger,
                     ),
                   ),
                   Positioned(
@@ -736,16 +755,46 @@ class _DrawPageState extends State<DrawPage> {
               ),
             ),
             SizedBox(height: 8),
-            ElevatedButton.icon(
-              onPressed: disabled || isSpinning ? null : onSpin,
-              icon: Icon(Icons.casino),
-              label: Text(spinLabel),
-              style: _primaryButtonStyle(context),
+            SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: ElevatedButton.icon(
+                onPressed: disabled || isSpinning ? null : onSpin,
+                icon: Icon(Icons.casino),
+                label: Text(spinLabel),
+                style: _primaryButtonStyle(context),
+              ),
             ),
-            SizedBox(height: 8),
-            Text(
-              '$resultLabel: $resultValue',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+            SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppTheme.mintTint,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.outlineSoft),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    resultLabel,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    resultValue,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.primaryDark),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -765,98 +814,147 @@ class _DrawPageState extends State<DrawPage> {
 
     return Directionality(
       textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
-      child: Container(
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            image: AssetImage('assets/images/reka.webp'),
-            fit: BoxFit.cover,
-            colorFilter: ColorFilter.mode(
-                Colors.black.withValues(alpha: 0.60), BlendMode.dstATop),
-          ),
-        ),
-        child: _isLoading
-            ? Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
-                padding: EdgeInsets.all(16),
-                child: Center(
-                  child: Column(
+      child: Stack(
+        children: [
+          AppTheme.background(),
+          if (_isLoading)
+            Center(child: CircularProgressIndicator())
+          else
+            Column(
+              children: [
+                // פס כותרת ירוק מתחת לסרגל העליון של האפליקציה
+                Container(
+                  width: double.infinity,
+                  color: AppTheme.appBarGreen,
+                  padding: EdgeInsets.fromLTRB(16, 4, 8, 14),
+                  child: Row(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Text(
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
                               _pageTitle,
                               style: TextStyle(
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
                                   color: Colors.white),
-                              textAlign: TextAlign.center,
                             ),
-                          ),
-                          IconButton(
-                            tooltip: _isHebrew ? 'הגדרות' : 'Settings',
-                            onPressed: _openSettings,
-                            icon: Icon(Icons.tune, color: Colors.white),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        _pageSubtitle,
-                        style: TextStyle(fontSize: 15, color: Colors.white70),
-                        textAlign: TextAlign.center,
-                      ),
-                      SizedBox(height: 12),
-                      Wrap(
-                        spacing: 16,
-                        runSpacing: 16,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          _buildWheelCard(
-                            title: _wheel1Title,
-                            options: _wheel1Options,
-                            turns: _wheel1Turns,
-                            isSpinning: _isWheel1Spinning,
-                            spinLabel: '$spinText 1',
-                            onSpin: _wheel1Options.length >= 2
-                                ? () => _spinWheel1()
-                                : null,
-                            resultLabel: _wheel1Title,
-                            resultValue: wheel1Result,
-                          ),
-                          if (_enableSecondDraw)
-                            _buildWheelCard(
-                              title: _wheel2Title,
-                              options: wheel2Options,
-                              turns: _wheel2Turns,
-                              isSpinning: _isWheel2Spinning,
-                              spinLabel: '$spinText 2',
-                              onSpin: (_outsideIndex != null &&
-                                      wheel2Options.isNotEmpty)
-                                  ? () => _spinWheel2()
-                                  : null,
-                              resultLabel: _wheel2Title,
-                              resultValue: _outsideIndex == null
-                                  ? waitingText
-                                  : wheel2Result,
+                            SizedBox(height: 2),
+                            Text(
+                              _pageSubtitle,
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  color: Colors.white.withValues(alpha: 0.85)),
                             ),
-                        ],
-                      ),
-                      SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        onPressed: _resetDraw,
-                        icon: Icon(Icons.refresh),
-                        label: Text(_isHebrew ? 'איפוס הגרלה' : 'Reset Draw'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: BorderSide(color: Colors.white70),
+                          ],
                         ),
+                      ),
+                      IconButton(
+                        tooltip: _isHebrew ? 'הגדרות' : 'Settings',
+                        onPressed: _openSettings,
+                        style: IconButton.styleFrom(
+                          minimumSize: Size(48, 48),
+                          backgroundColor:
+                              Colors.white.withValues(alpha: 0.16),
+                        ),
+                        icon: Icon(Icons.tune, color: Colors.white),
                       ),
                     ],
                   ),
                 ),
-              ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final available = constraints.maxWidth - 32;
+                      final cardWidth = available >= 760
+                          ? (available - 16) / 2
+                          : min(available, 560.0);
+                      return SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(16, 16, 16, 100),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              Wrap(
+                                spacing: 16,
+                                runSpacing: 16,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: cardWidth,
+                                    child: _buildWheelCard(
+                                      title: _wheel1Title,
+                                      options: _wheel1Options,
+                                      turns: _wheel1Turns,
+                                      isSpinning: _isWheel1Spinning,
+                                      spinLabel: '$spinText 1',
+                                      onSpin: _wheel1Options.length >= 2
+                                          ? () => _spinWheel1()
+                                          : null,
+                                      resultLabel: _wheel1Title,
+                                      resultValue: wheel1Result,
+                                    ),
+                                  ),
+                                  if (_enableSecondDraw)
+                                    SizedBox(
+                                      width: cardWidth,
+                                      child: _buildWheelCard(
+                                        title: _wheel2Title,
+                                        options: wheel2Options,
+                                        turns: _wheel2Turns,
+                                        isSpinning: _isWheel2Spinning,
+                                        spinLabel: '$spinText 2',
+                                        onSpin: (_outsideIndex != null &&
+                                                wheel2Options.isNotEmpty)
+                                            ? () => _spinWheel2()
+                                            : null,
+                                        resultLabel: _wheel2Title,
+                                        resultValue: _outsideIndex == null
+                                            ? waitingText
+                                            : wheel2Result,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              SizedBox(height: 16),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: 560),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: 54,
+                                  child: OutlinedButton.icon(
+                                    onPressed: _resetDraw,
+                                    icon: Icon(Icons.refresh),
+                                    label: Text(_isHebrew
+                                        ? 'איפוס הגרלה'
+                                        : 'Reset Draw'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.primaryGreen,
+                                      backgroundColor: Colors.white,
+                                      minimumSize: Size(64, 54),
+                                      side: BorderSide(
+                                          color: AppTheme.outlineSoft,
+                                          width: 1.4),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(16)),
+                                      textStyle: TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }

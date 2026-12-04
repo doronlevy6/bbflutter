@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'dart:ui' as ui;
 
+import '../../config/theme.dart';
 import '../../services/api_service.dart';
 
 class HallPaymentsPage extends StatefulWidget {
@@ -18,6 +20,7 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
   final TextEditingController _paymentDateController = TextEditingController();
   final TextEditingController _paymentNotesController = TextEditingController();
 
+  bool _isHebrew = false;
   bool _isLoading = true;
   bool _isSaving = false;
   String? _errorMessage;
@@ -32,7 +35,19 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
   void initState() {
     super.initState();
     _paymentDateController.text = _dateOnly(DateTime.now().toIso8601String());
-    _loadSummary();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isHebrew = prefs.getBool('isHebrew') ?? false;
+      if (mounted) setState(() => _isHebrew = isHebrew);
+    } catch (_) {
+      // Language falls back to English when preferences are unavailable.
+    }
+    if (!mounted) return;
+    await _loadSummary();
   }
 
   @override
@@ -78,8 +93,23 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: error ? Colors.red[700] : Colors.green[700],
+        content: Directionality(
+          textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+          child: Text(
+            message,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        ),
+        backgroundColor: error ? AppTheme.danger : AppTheme.primaryGreen,
       ),
     );
   }
@@ -102,13 +132,16 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
         });
       } else {
         setState(() {
-          _errorMessage = response['message']?.toString() ?? 'Failed to load';
+          _errorMessage = response['message']?.toString() ??
+              (_isHebrew ? 'הטעינה נכשלה' : 'Failed to load');
           _isLoading = false;
         });
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'Error loading Hall Payments: $e';
+        _errorMessage = _isHebrew
+            ? 'שגיאה בטעינת תשלומי האולם: $e'
+            : 'Error loading Hall Payments: $e';
         _isLoading = false;
       });
     }
@@ -117,7 +150,11 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
   Future<void> _addPayment() async {
     final amount = int.tryParse(_paymentAmountController.text.trim()) ?? 0;
     if (amount <= 0) {
-      _showSnack('Payment amount must be positive', error: true);
+      _showSnack(
+          _isHebrew
+              ? 'סכום התשלום חייב להיות חיובי'
+              : 'Payment amount must be positive',
+          error: true);
       return;
     }
 
@@ -130,19 +167,27 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
       });
       if (response['success'] == true) {
         _showSnack(response['queued'] == true
-            ? 'Saved offline. Will sync later.'
-            : 'Hall payment added');
+            ? (_isHebrew
+                ? 'נשמר במצב לא מקוון. יסונכרן מאוחר יותר.'
+                : 'Saved offline. Will sync later.')
+            : (_isHebrew ? 'תשלום האולם נוסף' : 'Hall payment added'));
         if (response['queued'] != true) {
           _paymentAmountController.clear();
           _paymentNotesController.clear();
           await _loadSummary();
         }
       } else {
-        _showSnack(response['message']?.toString() ?? 'Payment failed',
+        _showSnack(
+            response['message']?.toString() ??
+                (_isHebrew ? 'התשלום נכשל' : 'Payment failed'),
             error: true);
       }
     } catch (e) {
-      _showSnack('Error adding payment: $e', error: true);
+      _showSnack(
+          _isHebrew
+              ? 'שגיאה בהוספת התשלום: $e'
+              : 'Error adding payment: $e',
+          error: true);
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -155,15 +200,23 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
           await _apiService.deleteQueued('finance/hall/payments/$paymentId');
       if (response['success'] == true) {
         _showSnack(response['queued'] == true
-            ? 'Delete queued for later'
-            : 'Payment deleted');
+            ? (_isHebrew
+                ? 'המחיקה נשמרה ותבוצע מאוחר יותר'
+                : 'Delete queued for later')
+            : (_isHebrew ? 'התשלום נמחק' : 'Payment deleted'));
         if (response['queued'] != true) await _loadSummary();
       } else {
-        _showSnack(response['message']?.toString() ?? 'Delete failed',
+        _showSnack(
+            response['message']?.toString() ??
+                (_isHebrew ? 'המחיקה נכשלה' : 'Delete failed'),
             error: true);
       }
     } catch (e) {
-      _showSnack('Error deleting payment: $e', error: true);
+      _showSnack(
+          _isHebrew
+              ? 'שגיאה במחיקת התשלום: $e'
+              : 'Error deleting payment: $e',
+          error: true);
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -203,12 +256,17 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
   }
 
   String _selectedRangeText() {
-    if (!_hasDateRange) return 'All open unpaid games';
+    if (!_hasDateRange) {
+      return _isHebrew
+          ? 'כל המשחקים הפתוחים שלא שולמו'
+          : 'All open unpaid games';
+    }
     final start = _rangeStart == null
-        ? 'Start'
+        ? (_isHebrew ? 'התחלה' : 'Start')
         : _dateOnly(_rangeStart!.toIso8601String());
-    final end =
-        _rangeEnd == null ? 'Today' : _dateOnly(_rangeEnd!.toIso8601String());
+    final end = _rangeEnd == null
+        ? (_isHebrew ? 'היום' : 'Today')
+        : _dateOnly(_rangeEnd!.toIso8601String());
     return '$start - $end';
   }
 
@@ -336,6 +394,7 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
     return lines.join('\n');
   }
 
+
   Future<Uint8List?> _captureCardPng(GlobalKey boundaryKey) async {
     await Future<void>.delayed(const Duration(milliseconds: 16));
     final renderObject = boundaryKey.currentContext?.findRenderObject();
@@ -361,38 +420,248 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
     }
   }
 
+  // ---------- UI helpers (visual only) ----------
+
+  static const Color _rowDivider = Color(0xFFEDF2EE);
+  static const Color _unpaidTint = Color(0xFFFDECEC);
+
+  TextDirection get _textDir =>
+      _isHebrew ? TextDirection.rtl : TextDirection.ltr;
+
+  /// Forces left-to-right for numbers / currency so they never flip.
+  Widget _ltr(Widget child) =>
+      Directionality(textDirection: TextDirection.ltr, child: child);
+
+  Widget _iconCircle(IconData icon, Color bg, Color fg, {double size = 42}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      child: Icon(icon, color: fg, size: size * 0.5),
+    );
+  }
+
+  Widget _pill(String text, {Color? bg, Color fg = Colors.white}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg ?? Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _statTile(String label, String value,
+      {Color color = AppTheme.textPrimary}) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppTheme.outlineSoft),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: _ltr(
+                Text(
+                  value,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow({
+    required IconData icon,
+    required Color iconBg,
+    required Color iconFg,
+    required String label,
+    required String value,
+    Color valueColor = AppTheme.textPrimary,
+  }) {
+    return Row(
+      children: [
+        _iconCircle(icon, iconBg, iconFg, size: 40),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 15,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: valueColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionHeader({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _iconCircle(icon, AppTheme.mintTint, AppTheme.primaryGreen),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.4,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  ButtonStyle _primaryButtonStyle() => ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primaryGreen,
+        foregroundColor: Colors.white,
+        minimumSize: const Size.fromHeight(54),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      );
+
+  ButtonStyle _secondaryButtonStyle() => OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.primaryGreen,
+        minimumSize: const Size.fromHeight(54),
+        side: const BorderSide(color: AppTheme.outlineSoft, width: 1.4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      );
+
+  Widget _emptyState({
+    required IconData icon,
+    required String message,
+    Color color = AppTheme.primaryGreen,
+    Color bg = AppTheme.mintTint,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+      child: Column(
+        children: [
+          _iconCircle(icon, bg, color, size: 56),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------- Share board (image copied for WhatsApp) ----------
+
   Widget _buildUnpaidShareBoard() {
+    // The message/image sent to the hall stays in Hebrew, as before,
+    // whatever language the app UI is in.
+    // ignore: no_leading_underscores_for_local_identifiers
+    const bool _isHebrew = true;
     final visibleGames = _visibleGamesForRange();
     final unpaidGames =
         visibleGames.where((game) => game['_is_paid'] != true).toList();
     final balance = _intValue(_summary['balance']);
     final gamesRemaining = _intValue(_summary['gamesRemaining']);
     final title = _hasDateRange
-        ? 'משחקי אולם בטווח'
+        ? (_isHebrew ? 'משחקי אולם בטווח' : 'Hall games in range')
         : visibleGames.isEmpty
-            ? 'אין משחקים שלא שולמו'
-            : 'משחקים שלא שולמו לאולם';
+            ? (_isHebrew ? 'אין משחקים שלא שולמו' : 'No unpaid games')
+            : (_isHebrew ? 'משחקים שלא שולמו לאולם' : 'Unpaid hall games');
+    final accent = balance < 0 ? AppTheme.danger : AppTheme.primaryGreen;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: _textDir,
       child: Container(
         width: 520,
-        padding: EdgeInsets.all(22),
+        padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFFFFF7ED), Colors.white],
+          gradient: const LinearGradient(
+            colors: [AppTheme.mintTint, Colors.white],
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
           ),
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Color(0xFFF2C08B)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x16000000),
-              blurRadius: 14,
-              offset: Offset(0, 4),
-            ),
-          ],
+          border: Border.all(color: AppTheme.outlineSoft),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -401,33 +670,35 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
             Row(
               children: [
                 Container(
-                  width: 42,
-                  height: 42,
+                  width: 44,
+                  height: 44,
                   decoration: BoxDecoration(
-                    color: balance < 0 ? Colors.red[700] : Colors.green[700],
+                    color: accent,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(Icons.home_work, color: Colors.white),
+                  child: const Icon(Icons.home_work, color: Colors.white),
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         title,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF3D2B1F),
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
                         ),
                       ),
                       if (_hasDateRange)
-                        Text(
-                          _selectedRangeText(),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.brown[600],
+                        _ltr(
+                          Text(
+                            _selectedRangeText(),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: AppTheme.textSecondary,
+                            ),
                           ),
                         ),
                     ],
@@ -435,28 +706,34 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
                 ),
               ],
             ),
-            SizedBox(height: 18),
+            const SizedBox(height: 18),
             if (visibleGames.isEmpty)
               Container(
                 width: double.infinity,
-                padding: EdgeInsets.all(16),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.10),
+                  color: AppTheme.mintTint,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.25),
+                    color: AppTheme.primaryGreen.withValues(alpha: 0.25),
                   ),
                 ),
                 child: Text(
                   _hasDateRange
-                      ? 'לא נמצאו משחקים בטווח הזה.'
+                      ? (_isHebrew
+                          ? 'לא נמצאו משחקים בטווח הזה.'
+                          : 'No games found in this range.')
                       : balance > 0
-                          ? 'הכול שולם. יש תשלום מראש לעוד $gamesRemaining משחקים.'
-                          : 'הכול שולם עד עכשיו.',
-                  style: TextStyle(
+                          ? (_isHebrew
+                              ? 'הכול שולם. יש תשלום מראש לעוד $gamesRemaining משחקים.'
+                              : 'Everything is paid. Prepaid for $gamesRemaining more games.')
+                          : (_isHebrew
+                              ? 'הכול שולם עד עכשיו.'
+                              : 'Everything is paid so far.'),
+                  style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
-                    color: Colors.green[800],
+                    color: AppTheme.primaryDark,
                   ),
                 ),
               )
@@ -465,69 +742,75 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
                 children: visibleGames.map((game) {
                   final index = visibleGames.indexOf(game) + 1;
                   final isPaid = game['_is_paid'] == true;
+                  final color =
+                      isPaid ? AppTheme.primaryGreen : AppTheme.danger;
                   return Container(
-                    margin: EdgeInsets.only(bottom: 8),
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Color(0xFFE8D7C5)),
+                      border: Border.all(color: AppTheme.outlineSoft),
                     ),
                     child: Row(
                       children: [
                         Container(
-                          width: 28,
-                          height: 28,
+                          width: 30,
+                          height: 30,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: isPaid ? Colors.green[700] : Colors.red[700],
+                            color: color,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
                             '$index',
-                            style: TextStyle(
+                            style: const TextStyle(
                               color: Colors.white,
+                              fontSize: 15,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
-                        SizedBox(width: 10),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             _dateOnly(game['game_date']?.toString()),
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
                             ),
                           ),
                         ),
-                        SizedBox(width: 8),
+                        const SizedBox(width: 8),
                         Container(
-                          padding:
-                              EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: isPaid
-                                ? Colors.green.withValues(alpha: 0.10)
-                                : Colors.red.withValues(alpha: 0.10),
+                            color: isPaid ? AppTheme.mintTint : _unpaidTint,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            isPaid ? 'שולם' : 'לא שולם',
+                            isPaid
+                                ? (_isHebrew ? 'שולם' : 'Paid')
+                                : (_isHebrew ? 'לא שולם' : 'Unpaid'),
                             style: TextStyle(
-                              color:
-                                  isPaid ? Colors.green[800] : Colors.red[800],
-                              fontSize: 12,
+                              color: color,
+                              fontSize: 14,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
-                        SizedBox(width: 8),
-                        Text(
-                          _money(game['cost']),
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: isPaid ? Colors.green[700] : Colors.red[700],
+                        const SizedBox(width: 8),
+                        _ltr(
+                          Text(
+                            _money(game['cost']),
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: color,
+                            ),
                           ),
                         ),
                       ],
@@ -535,53 +818,68 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
                   );
                 }).toList(),
               ),
-            SizedBox(height: 10),
-            Divider(color: Color(0xFFE8D7C5)),
+            const SizedBox(height: 10),
+            const Divider(color: AppTheme.outlineSoft),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    'סה"כ משחקים',
-                    style: TextStyle(color: Colors.brown[700]),
+                    _isHebrew ? 'סה"כ משחקים' : 'Total games',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
                 Text(
                   '${visibleGames.length}',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 17),
                 ),
               ],
             ),
-            SizedBox(height: 6),
+            const SizedBox(height: 6),
             if (_hasDateRange)
               Row(
                 children: [
                   Expanded(
                     child: Text(
-                      'מתוכם לא שולמו',
-                      style: TextStyle(color: Colors.brown[700]),
+                      _isHebrew ? 'מתוכם לא שולמו' : 'Of which unpaid',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
                   ),
                   Text(
                     '${unpaidGames.length}',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, fontSize: 17),
                   ),
                 ],
               ),
-            if (_hasDateRange) SizedBox(height: 6),
+            if (_hasDateRange) const SizedBox(height: 6),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    balance < 0 ? 'סה"כ חוב' : 'יתרה',
-                    style: TextStyle(color: Colors.brown[700]),
+                    balance < 0
+                        ? (_isHebrew ? 'סה"כ חוב' : 'Total debt')
+                        : (_isHebrew ? 'יתרה' : 'Balance'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
-                Text(
-                  _money(balance.abs()),
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    color: balance < 0 ? Colors.red[700] : Colors.green[700],
+                _ltr(
+                  Text(
+                    _money(balance.abs()),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                      color: accent,
+                    ),
                   ),
                 ),
               ],
@@ -599,106 +897,192 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        title: Text('Share unpaid games'),
-        content: SingleChildScrollView(
-          child: RepaintBoundary(
-            key: boardKey,
-            child: _buildUnpaidShareBoard(),
+      builder: (dialogContext) => Directionality(
+        textDirection: _textDir,
+        child: Dialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(26),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text('Close'),
-          ),
-          OutlinedButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: fallbackText));
-              if (!mounted) return;
-              Navigator.pop(dialogContext);
-              _showSnack('Dates copied as text. Ready for WhatsApp.');
-            },
-            icon: Icon(Icons.text_snippet),
-            label: Text('Copy Text'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              final pngBytes = await _captureCardPng(boardKey);
-              final imageCopied = pngBytes != null
-                  ? await _copyImageToClipboard(pngBytes, fallbackText)
-                  : false;
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      _iconCircle(Icons.share_outlined, AppTheme.mintTint,
+                          AppTheme.primaryGreen),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _isHebrew
+                              ? 'שיתוף משחקים שלא שולמו'
+                              : 'Share unpaid games',
+                          style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: RepaintBoundary(
+                        key: boardKey,
+                        child: _buildUnpaidShareBoard(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      final pngBytes = await _captureCardPng(boardKey);
+                      final imageCopied = pngBytes != null
+                          ? await _copyImageToClipboard(pngBytes, fallbackText)
+                          : false;
 
-              if (!imageCopied) {
-                await Clipboard.setData(ClipboardData(text: fallbackText));
-              }
-              if (!mounted) return;
-              if (Navigator.of(dialogContext).canPop()) {
-                Navigator.pop(dialogContext);
-              }
-              _showSnack(
-                imageCopied
-                    ? 'Image copied. Paste it in WhatsApp.'
-                    : 'Image copy is not supported here. Text copied instead.',
-              );
-            },
-            icon: Icon(Icons.copy),
-            label: Text('Copy Image'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.teal[700],
-              foregroundColor: Colors.white,
+                      if (!imageCopied) {
+                        await Clipboard.setData(
+                            ClipboardData(text: fallbackText));
+                      }
+                      if (!mounted) return;
+                      if (Navigator.of(dialogContext).canPop()) {
+                        Navigator.pop(dialogContext);
+                      }
+                      _showSnack(
+                        imageCopied
+                            ? (_isHebrew
+                                ? 'התמונה הועתקה. הדביקו בוואטסאפ.'
+                                : 'Image copied. Paste it in WhatsApp.')
+                            : (_isHebrew
+                                ? 'העתקת תמונה לא נתמכת כאן. הטקסט הועתק במקום.'
+                                : 'Image copy is not supported here. Text copied instead.'),
+                      );
+                    },
+                    icon: const Icon(Icons.copy),
+                    label: Text(_isHebrew ? 'העתק תמונה' : 'Copy Image'),
+                    style: _primaryButtonStyle(),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: fallbackText));
+                      if (!mounted) return;
+                      Navigator.pop(dialogContext);
+                      _showSnack(_isHebrew
+                          ? 'התאריכים הועתקו כטקסט. מוכן לוואטסאפ.'
+                          : 'Dates copied as text. Ready for WhatsApp.');
+                    },
+                    icon: const Icon(Icons.text_snippet_outlined),
+                    label: Text(_isHebrew ? 'העתק טקסט' : 'Copy Text'),
+                    style: _secondaryButtonStyle(),
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: Text(_isHebrew ? 'סגור' : 'Close'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _metricCard({
-    required String title,
-    required String value,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-  }) {
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withValues(alpha: 0.28)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 26),
-            SizedBox(height: 10),
-            Text(title, style: TextStyle(color: Colors.grey[700])),
-            SizedBox(height: 4),
-            Text(
-              value,
-              style: TextStyle(
-                color: color,
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
+  // ---------- Page sections ----------
+
+  Widget _buildHeader() {
+    final balance = int.tryParse(_summary['balance']?.toString() ?? '0') ?? 0;
+    final isAhead = balance >= 0;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 6, 8, 24),
+      decoration: const BoxDecoration(
+        color: AppTheme.appBarGreen,
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.home_work, size: 20, color: Colors.white70),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _isHebrew ? 'תשלומי אולם' : 'Hall Payments',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.mintTint,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: _isHebrew ? 'רענון' : 'Refresh',
+                onPressed: _isSaving ? null : _loadSummary,
+                color: Colors.white,
+                disabledColor: Colors.white38,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isAhead
+                ? (_isHebrew ? 'יתרה' : 'Balance')
+                : (_isHebrew ? 'חוב' : 'Debt'),
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.mintTint,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _ltr(
+              Text(
+                _money(balance.abs()),
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 44,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
               ),
             ),
-            SizedBox(height: 4),
-            Text(
-              subtitle,
-              style: TextStyle(color: Colors.grey[600], fontSize: 12),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          isAhead
+              ? _pill(_isHebrew ? 'שולם מראש' : 'Paid ahead')
+              : _pill(
+                  _isHebrew ? 'נדרש תשלום' : 'Need to pay',
+                  bg: Colors.white,
+                  fg: AppTheme.danger,
+                ),
+        ],
       ),
     );
   }
 
   Widget _buildSummary() {
     final balance = int.tryParse(_summary['balance']?.toString() ?? '0') ?? 0;
-    final balanceColor = balance >= 0 ? Colors.green[700]! : Colors.red[700]!;
+    final balanceColor = balance >= 0 ? AppTheme.primaryGreen : AppTheme.danger;
     final defaultCost = _summary['defaultGameCost'] ?? 200;
     final coveredThrough = _dateOnly(
       _summary['coveredThroughDate']?.toString(),
@@ -710,144 +1094,231 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
         ? '${_summary['gamesRemaining'] ?? 0}'
         : '${_summary['gamesOwed'] ?? 0}';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        LayoutBuilder(builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 760;
-          final cards = [
-            _metricCard(
-              title: balance >= 0 ? 'Balance' : 'Debt',
-              value: _money(balance.abs()),
-              subtitle: balance >= 0 ? 'Paid ahead' : 'Need to pay',
-              icon: balance >= 0 ? Icons.savings : Icons.warning_amber,
-              color: balanceColor,
-            ),
-            _metricCard(
-              title: balance >= 0 ? 'Games Covered' : 'Games Owed',
-              value: coverageValue,
-              subtitle: 'Default $defaultCost₪ per game',
-              icon: Icons.event_available,
-              color: Colors.blue[700]!,
-            ),
-          ];
-
-          if (isNarrow) {
-            return Column(
-              children: cards
-                  .map(
-                    (card) => Padding(
-                      padding: EdgeInsets.only(bottom: 10),
-                      child: Row(children: [card]),
-                    ),
-                  )
-                  .toList(),
-            );
-          }
-
-          return Row(
-            children: [
-              cards[0],
-              SizedBox(width: 12),
-              cards[1],
-            ],
-          );
-        }),
-        SizedBox(height: 12),
-        Card(
-          child: ListTile(
-            leading: Icon(Icons.timeline, color: Colors.indigo),
-            title: Text(
-              'Paid ${_money(_summary['totalPaid'])} • Games cost ${_money(_summary['totalGameCost'])}',
-            ),
-            subtitle: Text(
-              'Covered through: ${coveredThrough.isEmpty ? 'none yet' : coveredThrough}'
-              ' • Next unpaid game: ${nextUncovered.isEmpty ? 'none' : nextUncovered}',
-            ),
-            trailing: IconButton(
-              tooltip: 'Refresh',
-              onPressed: _isSaving ? null : _loadSummary,
-              icon: Icon(Icons.refresh),
-            ),
+    final tiles = IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _statTile(
+            _isHebrew ? 'שולם' : 'Paid',
+            _money(_summary['totalPaid']),
+            color: AppTheme.primaryGreen,
           ),
-        ),
+          const SizedBox(width: 10),
+          _statTile(
+            _isHebrew ? 'עלות משחקים' : 'Game costs',
+            _money(_summary['totalGameCost']),
+            color: AppTheme.textPrimary,
+          ),
+        ],
+      ),
+    );
+
+    final infoCard = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      child: Column(
+        children: [
+          _infoRow(
+            icon: Icons.insights,
+            iconBg: balanceColor.withValues(alpha: 0.12),
+            iconFg: balanceColor,
+            label: balance >= 0
+                ? (_isHebrew ? 'משחקים מכוסים' : 'Games covered')
+                : (_isHebrew ? 'משחקים בחוב' : 'Games owed'),
+            value: coverageValue,
+            valueColor: balanceColor,
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: _rowDivider),
+          ),
+          _infoRow(
+            icon: Icons.event_available_outlined,
+            iconBg: AppTheme.mintTint,
+            iconFg: AppTheme.primaryGreen,
+            label: _isHebrew ? 'מכוסה עד' : 'Covered through',
+            value: coveredThrough.isEmpty
+                ? (_isHebrew ? 'עדיין אין' : 'none yet')
+                : coveredThrough,
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: _rowDivider),
+          ),
+          _infoRow(
+            icon: Icons.event_busy_outlined,
+            iconBg: _unpaidTint,
+            iconFg: AppTheme.danger,
+            label: _isHebrew ? 'המשחק הבא שלא שולם' : 'Next unpaid game',
+            value: nextUncovered.isEmpty
+                ? (_isHebrew ? 'אין' : 'none')
+                : nextUncovered,
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1, color: _rowDivider),
+          ),
+          _infoRow(
+            icon: Icons.sell_outlined,
+            iconBg: const Color(0xFFFFF3E0),
+            iconFg: const Color(0xFFC26A00),
+            label: _isHebrew ? 'מחיר ברירת מחדל למשחק' : 'Default price per game',
+            value: '$defaultCost₪',
+          ),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tiles,
+        const SizedBox(height: 14),
+        infoCard,
       ],
     );
   }
 
-  Widget _buildAddPayment() {
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildDateRangePicker() {
+    final fromLabel = _rangeStart == null
+        ? (_isHebrew ? 'מתאריך' : 'From date')
+        : _dateOnly(_rangeStart!.toIso8601String());
+    final toLabel = _rangeEnd == null
+        ? (_isHebrew ? 'עד תאריך' : 'To date')
+        : _dateOnly(_rangeEnd!.toIso8601String());
+
+    final buttonStyle = OutlinedButton.styleFrom(
+      foregroundColor: AppTheme.primaryGreen,
+      minimumSize: const Size(0, 52),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      side: const BorderSide(color: AppTheme.outlineSoft, width: 1.4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Text('Add Hall Payment',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            SizedBox(height: 4),
-            Text(
-              'Record only money you paid to the hall. Games are counted automatically when you save them.',
-              style: TextStyle(color: Colors.grey[700]),
-            ),
-            SizedBox(height: 12),
-            LayoutBuilder(builder: (context, constraints) {
-              final isNarrow = constraints.maxWidth < 620;
-              final amountField = TextField(
-                controller: _paymentAmountController,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: 'Amount',
-                  prefixText: '₪',
-                  border: OutlineInputBorder(),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickRangeDate(isStart: true),
+                icon: const Icon(Icons.calendar_today, size: 20),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(fromLabel, maxLines: 1),
                 ),
-              );
-              final dateField = TextField(
-                controller: _paymentDateController,
-                decoration: InputDecoration(
-                  labelText: 'Payment date',
-                  border: OutlineInputBorder(),
-                ),
-              );
-
-              if (isNarrow) {
-                return Column(
-                  children: [
-                    amountField,
-                    SizedBox(height: 12),
-                    dateField,
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: amountField),
-                  SizedBox(width: 12),
-                  Expanded(child: dateField),
-                ],
-              );
-            }),
-            SizedBox(height: 12),
-            TextField(
-              controller: _paymentNotesController,
-              decoration: InputDecoration(
-                labelText: 'Notes',
-                hintText: 'Example: transfer for next month',
-                border: OutlineInputBorder(),
+                style: buttonStyle,
               ),
             ),
-            SizedBox(height: 12),
-            ElevatedButton.icon(
-              onPressed: _isSaving ? null : _addPayment,
-              icon: Icon(Icons.payment),
-              label: Text('Save Payment'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.teal[700],
-                foregroundColor: Colors.white,
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickRangeDate(isStart: false),
+                icon: const Icon(Icons.event, size: 20),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(toLabel, maxLines: 1),
+                ),
+                style: buttonStyle,
               ),
             ),
           ],
         ),
+        if (_hasDateRange)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: TextButton.icon(
+                onPressed: _clearDateRange,
+                icon: const Icon(Icons.clear, size: 20),
+                label: Text(_isHebrew ? 'נקה טווח' : 'Clear range'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _gameRow(Map<String, dynamic> game, {required bool isLast}) {
+    final isPaid = game['_is_paid'] == true;
+    final color = isPaid ? AppTheme.primaryGreen : AppTheme.danger;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 64),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        border: isLast
+            ? null
+            : const Border(bottom: BorderSide(color: _rowDivider)),
+      ),
+      child: Row(
+        children: [
+          _iconCircle(
+            isPaid ? Icons.check_circle_outline : Icons.event_busy_outlined,
+            isPaid ? AppTheme.mintTint : _unpaidTint,
+            color,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _dateOnly(game['game_date']?.toString()),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  game['source'] == 'saved_game'
+                      ? (_isHebrew ? 'משחק שמור' : 'Saved game')
+                      : (_isHebrew ? 'משחק עבר' : 'Past game'),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _ltr(
+                Text(
+                  _money(game['cost']),
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                isPaid
+                    ? (_isHebrew ? 'שולם' : 'Paid')
+                    : (_isHebrew ? 'לא שולם' : 'Unpaid'),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -859,250 +1330,385 @@ class _HallPaymentsPageState extends State<HallPaymentsPage> {
     final balance = _intValue(_summary['balance']);
     final gamesRemaining = _intValue(_summary['gamesRemaining']);
 
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Container(
+      decoration: AppTheme.cardDecoration(radius: 20),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Text(
-                    _hasDateRange
-                        ? 'Games in Selected Range'
-                        : unpaidGames.isEmpty
-                            ? 'No Unpaid Games'
-                            : 'Unpaid Games',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
+                _sectionHeader(
+                  icon: Icons.event_note_outlined,
+                  title: _hasDateRange
+                      ? (_isHebrew
+                          ? 'משחקים בטווח שנבחר'
+                          : 'Games in Selected Range')
+                      : unpaidGames.isEmpty
+                          ? (_isHebrew
+                              ? 'אין משחקים שלא שולמו'
+                              : 'No Unpaid Games')
+                          : (_isHebrew ? 'משחקים שלא שולמו' : 'Unpaid Games'),
+                  subtitle: _hasDateRange
+                      ? (_isHebrew
+                          ? 'מוצגים התאריכים ששוחקו בטווח הזה, ואם כל אחד שולם.'
+                          : 'Showing played dates in this range and whether each one is paid.')
+                      : unpaidGames.isEmpty
+                          ? (balance > 0
+                              ? (_isHebrew
+                                  ? 'הכול שולם. יש תשלום מראש לעוד $gamesRemaining משחקים.'
+                                  : 'Everything is paid. You are prepaid for $gamesRemaining more games.')
+                              : (_isHebrew
+                                  ? 'הכול שולם בדיוק לעכשיו.'
+                                  : 'Everything is paid exactly for now.'))
+                          : (_isHebrew
+                              ? 'התשלומים מכסים קודם את המשחקים הישנים. הרשימה היא מה שנשאר ללא תשלום.'
+                              : 'Payments cover the oldest games first. This list is what remains unpaid.'),
                 ),
+                const SizedBox(height: 14),
                 ElevatedButton.icon(
                   onPressed: _showShareUnpaidDialog,
-                  icon: Icon(Icons.copy),
-                  label: Text('Copy for WhatsApp'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.teal[700],
-                    foregroundColor: Colors.white,
+                  icon: const Icon(Icons.copy),
+                  label: Text(
+                    _isHebrew ? 'העתק לוואטסאפ' : 'Copy for WhatsApp',
                   ),
+                  style: _primaryButtonStyle(),
                 ),
+                const SizedBox(height: 12),
+                _buildDateRangePicker(),
               ],
             ),
-            SizedBox(height: 4),
-            Text(
-              _hasDateRange
-                  ? 'Showing played dates in this range and whether each one is paid.'
-                  : unpaidGames.isEmpty
-                      ? (balance > 0
-                          ? 'Everything is paid. You are prepaid for $gamesRemaining more games.'
-                          : 'Everything is paid exactly for now.')
-                      : 'Payments cover the oldest games first. This list is what remains unpaid.',
-              style: TextStyle(color: Colors.grey[700]),
+          ),
+          const Divider(height: 1, color: _rowDivider),
+          if (visibleGames.isEmpty)
+            _emptyState(
+              icon: Icons.check_circle_outline,
+              message: _hasDateRange
+                  ? (_isHebrew
+                      ? 'אין משחקים בטווח הזה'
+                      : 'No games in this range')
+                  : balance > 0
+                      ? (_isHebrew
+                          ? 'יתרה בתשלום מראש: ${_money(balance)}'
+                          : 'Prepaid balance: ${_money(balance)}')
+                      : (_isHebrew
+                          ? 'אין חוב פתוח לאולם'
+                          : 'No open hall debt'),
+            )
+          else
+            Column(
+              children: [
+                for (var i = 0; i < visibleGames.length; i++)
+                  _gameRow(visibleGames[i], isLast: i == visibleGames.length - 1),
+              ],
             ),
-            SizedBox(height: 12),
-            _buildDateRangePicker(),
-            SizedBox(height: 12),
-            if (visibleGames.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.25),
-                  ),
-                ),
-                child: Text(
-                  _hasDateRange
-                      ? 'No games in this range'
-                      : balance > 0
-                          ? 'Prepaid balance: ${_money(balance)}'
-                          : 'No open hall debt',
-                  style: TextStyle(
-                    color: Colors.green[800],
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              )
-            else
-              Column(
-                children: visibleGames.map((game) {
-                  final isPaid = game['_is_paid'] == true;
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isPaid ? Icons.check_circle : Icons.event_busy,
-                      color: isPaid ? Colors.green[700] : Colors.red[700],
-                    ),
-                    title: Text(_dateOnly(game['game_date']?.toString())),
-                    subtitle: Text(
-                      game['source'] == 'saved_game'
-                          ? 'Saved game'
-                          : 'Past game',
-                    ),
-                    trailing: Text(
-                      '${_money(game['cost'])} • ${isPaid ? 'Paid' : 'Unpaid'}',
-                      style: TextStyle(
-                        color: isPaid ? Colors.green[700] : Colors.red[700],
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildDateRangePicker() {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        OutlinedButton.icon(
-          onPressed: () => _pickRangeDate(isStart: true),
-          icon: Icon(Icons.calendar_today),
-          label: Text(
-            _rangeStart == null
-                ? 'From date'
-                : _dateOnly(_rangeStart!.toIso8601String()),
+  Widget _buildAddPayment() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppTheme.cardDecoration(radius: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _sectionHeader(
+            icon: Icons.add_card_outlined,
+            title: _isHebrew ? 'הוספת תשלום לאולם' : 'Add Hall Payment',
+            subtitle: _isHebrew
+                ? 'רושמים כאן רק כסף ששילמת לאולם. משחקים נספרים אוטומטית כשהם נשמרים.'
+                : 'Record only money you paid to the hall. Games are counted automatically when you save them.',
           ),
-        ),
-        OutlinedButton.icon(
-          onPressed: () => _pickRangeDate(isStart: false),
-          icon: Icon(Icons.event),
-          label: Text(
-            _rangeEnd == null
-                ? 'To date'
-                : _dateOnly(_rangeEnd!.toIso8601String()),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _paymentAmountController,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            decoration: InputDecoration(
+              labelText: _isHebrew ? 'סכום' : 'Amount',
+              prefixText: '₪ ',
+            ),
           ),
-        ),
-        if (_hasDateRange)
-          TextButton.icon(
-            onPressed: _clearDateRange,
-            icon: Icon(Icons.clear),
-            label: Text('Clear range'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _paymentDateController,
+            style: const TextStyle(fontSize: 17),
+            decoration: InputDecoration(
+              labelText: _isHebrew ? 'תאריך התשלום' : 'Payment date',
+              hintText: 'YYYY-MM-DD',
+              suffixIcon: const Icon(Icons.calendar_today_outlined),
+            ),
           ),
-      ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _paymentNotesController,
+            style: const TextStyle(fontSize: 17),
+            decoration: InputDecoration(
+              labelText: _isHebrew ? 'הערות' : 'Notes',
+              hintText: _isHebrew
+                  ? 'לדוגמה: העברה לחודש הבא'
+                  : 'Example: transfer for next month',
+            ),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton.icon(
+            onPressed: _isSaving ? null : _addPayment,
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.payment),
+            label: Text(_isHebrew ? 'שמור תשלום' : 'Save Payment'),
+            style: _primaryButtonStyle(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentRow(Map<String, dynamic> payment, {required bool isLast}) {
+    final startsFrom = payment['_starts_from_date']?.toString() ?? '';
+    final coveredGames = _intValue(payment['_covered_games']);
+    final prepaidAmount = _intValue(payment['_prepaid_amount']);
+    final notes = payment['notes']?.toString() ?? '';
+    final gamesText = _isHebrew
+        ? '$coveredGames משחקים'
+        : '$coveredGames ${coveredGames == 1 ? 'game' : 'games'}';
+    final prepaidText = prepaidAmount > 0
+        ? (_isHebrew
+            ? ' • מקדמה ${_money(prepaidAmount)}'
+            : ' • prepaid ${_money(prepaidAmount)}')
+        : '';
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 72),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 6, 10),
+      decoration: BoxDecoration(
+        border: isLast
+            ? null
+            : const Border(bottom: BorderSide(color: _rowDivider)),
+      ),
+      child: Row(
+        children: [
+          _iconCircle(
+            Icons.payments_outlined,
+            AppTheme.mintTint,
+            AppTheme.primaryGreen,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _ltr(
+                      Text(
+                        _money(payment['amount']),
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.primaryGreen,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _dateOnly(payment['date']?.toString()),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_isHebrew ? 'מכסה מתאריך' : 'Covers from'}: ${startsFrom.isEmpty ? '-' : startsFrom}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                Text(
+                  '$gamesText$prepaidText',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                if (notes.isNotEmpty)
+                  Text(
+                    notes,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: _isHebrew ? 'מחק תשלום' : 'Delete payment',
+            icon: const Icon(Icons.delete_outline, color: AppTheme.danger),
+            onPressed: _isSaving
+                ? null
+                : () => _deletePayment(
+                      payment['hall_payment_id'],
+                    ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildPaymentsTable() {
     final payments = _paymentsWithCoverage();
 
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Payment History',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            SizedBox(height: 12),
-            if (payments.isEmpty)
-              Text('No hall payments yet')
-            else
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  columns: [
-                    DataColumn(label: Text('Date')),
-                    DataColumn(label: Text('Amount')),
-                    DataColumn(label: Text('Covers From')),
-                    DataColumn(label: Text('Games')),
-                    DataColumn(label: Text('Notes')),
-                    DataColumn(label: Text('Actions')),
-                  ],
-                  rows: payments.map((payment) {
-                    final startsFrom =
-                        payment['_starts_from_date']?.toString() ?? '';
-                    final coveredGames = _intValue(payment['_covered_games']);
-                    final prepaidAmount = _intValue(payment['_prepaid_amount']);
-                    return DataRow(cells: [
-                      DataCell(Text(_dateOnly(payment['date']?.toString()))),
-                      DataCell(Text(_money(payment['amount']))),
-                      DataCell(Text(startsFrom.isEmpty ? '-' : startsFrom)),
-                      DataCell(Text(
-                        prepaidAmount > 0
-                            ? '$coveredGames + prepaid ${_money(prepaidAmount)}'
-                            : '$coveredGames',
-                      )),
-                      DataCell(Text(payment['notes']?.toString() ?? '')),
-                      DataCell(
-                        IconButton(
-                          tooltip: 'Delete payment',
-                          icon: Icon(Icons.delete, color: Colors.red),
-                          onPressed: _isSaving
-                              ? null
-                              : () => _deletePayment(
-                                    payment['hall_payment_id'],
-                                  ),
-                        ),
-                      ),
-                    ]);
-                  }).toList(),
-                ),
-              ),
-          ],
-        ),
+    return Container(
+      decoration: AppTheme.cardDecoration(radius: 20),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: _sectionHeader(
+              icon: Icons.history,
+              title: _isHebrew ? 'היסטוריית תשלומים' : 'Payment History',
+            ),
+          ),
+          const Divider(height: 1, color: _rowDivider),
+          if (payments.isEmpty)
+            _emptyState(
+              icon: Icons.receipt_long_outlined,
+              message:
+                  _isHebrew ? 'עדיין אין תשלומים לאולם' : 'No hall payments yet',
+            )
+          else
+            Column(
+              children: [
+                for (var i = 0; i < payments.length; i++)
+                  _paymentRow(payments[i], isLast: i == payments.length - 1),
+              ],
+            ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return Center(child: CircularProgressIndicator());
-    }
+    Widget body;
 
-    if (_errorMessage != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_errorMessage!, style: TextStyle(color: Colors.red)),
-            SizedBox(height: 12),
-            ElevatedButton(onPressed: _loadSummary, child: Text('Retry')),
-          ],
+    if (_isLoading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_errorMessage != null) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _iconCircle(
+                Icons.error_outline,
+                _unpaidTint,
+                AppTheme.danger,
+                size: 56,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.danger,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: _loadSummary,
+                icon: const Icon(Icons.refresh),
+                label: Text(_isHebrew ? 'נסה שוב' : 'Retry'),
+                style: _primaryButtonStyle().copyWith(
+                  minimumSize: const WidgetStatePropertyAll(Size(160, 54)),
+                ),
+              ),
+            ],
+          ),
         ),
+      );
+    } else {
+      final openingNote = _settings['opening_note']?.toString() ?? '';
+      body = ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.zero,
+        children: [
+          _buildHeader(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _isHebrew
+                      ? 'תהליך פשוט: שומרים משחקים כרגיל, מוסיפים כאן תשלומים לאולם, ועוקבים אחרי היתרה.'
+                      : 'Simple flow: save games as usual, add hall payments here, and watch the balance.',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.4,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                if (openingNote.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    openingNote,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                _buildSummary(),
+                const SizedBox(height: 14),
+                _buildUnpaidGamesCard(),
+                const SizedBox(height: 14),
+                _buildAddPayment(),
+                const SizedBox(height: 14),
+                _buildPaymentsTable(),
+              ],
+            ),
+          ),
+        ],
       );
     }
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Hall Payments',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-          ),
-          SizedBox(height: 4),
-          Text(
-            'Simple flow: save games as usual, add hall payments here, and watch the balance.',
-            style: TextStyle(color: Colors.grey[700]),
-          ),
-          if ((_settings['opening_note']?.toString() ?? '').isNotEmpty) ...[
-            SizedBox(height: 6),
-            Text(
-              _settings['opening_note'].toString(),
-              style: TextStyle(color: Colors.grey[600], fontSize: 12),
-            ),
+    return Directionality(
+      textDirection: _textDir,
+      child: Material(
+        color: AppTheme.backgroundLight,
+        child: Stack(
+          children: [
+            AppTheme.background(),
+            body,
           ],
-          SizedBox(height: 16),
-          _buildSummary(),
-          SizedBox(height: 12),
-          _buildUnpaidGamesCard(),
-          SizedBox(height: 12),
-          _buildAddPayment(),
-          SizedBox(height: 12),
-          _buildPaymentsTable(),
-        ],
+        ),
       ),
     );
   }

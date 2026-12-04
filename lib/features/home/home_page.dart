@@ -14,8 +14,7 @@ import '../../pages/scoreboard_page.dart';
 import '../../pages/draw_page.dart';
 import '../../pages/coach_board_page.dart';
 import '../../services/api_service.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:responsive_builder/responsive_builder.dart';
+import '../../config/theme.dart';
 
 class HomePage extends StatefulWidget {
   @override
@@ -27,6 +26,11 @@ class _HomePageState extends State<HomePage> {
   Widget _currentPage = WelcomePage();
   String _currentUsername = 'Guest';
   String _appBarTitle = 'Teams and Averages';
+  String _currentPageKey = 'welcome';
+  // Loaded once and refreshed after an email edit, so the drawer does not
+  // rebuild its whole list on every page change.
+  late Future<Map<String, String>> _userInfoFuture = _getUserInfo();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _isHebrew = false;
   bool _isAdmin = false;
   final ApiService _apiService = ApiService();
@@ -110,13 +114,11 @@ class _HomePageState extends State<HomePage> {
       case 'login':
         return _isHebrew ? 'התחברות/רישום' : 'Login';
       case 'grade':
-        return _isHebrew
-            ? 'ציוני  $_currentUsername '
-            : "$_currentUsername's Grades";
+        return _isHebrew ? 'הציונים שלי' : 'My grades';
       case 'wallet':
         return _isHebrew ? 'הארנק שלי' : 'My Wallet';
       case 'playground':
-        return _isHebrew ? 'מגרש משחקים' : 'Playground';
+        return _isHebrew ? 'חלוקת קבוצות' : 'Team split';
       case 'interactive_builder':
         return _isHebrew ? 'בנייה אינטראקטיבית' : 'Interactive Builder';
       case 'scoreboard':
@@ -126,7 +128,7 @@ class _HomePageState extends State<HomePage> {
       case 'financial_summary':
         return _isHebrew ? 'סיכום פיננסי' : 'Financial Summary';
       case 'hall_payments':
-        return 'Hall Payments';
+        return _isHebrew ? 'תשלומי אולם' : 'Hall Payments';
       case 'settings':
         return _isHebrew ? 'הגדרות' : 'Settings';
       case 'coach_board':
@@ -135,7 +137,7 @@ class _HomePageState extends State<HomePage> {
         return _isHebrew ? 'הגרלה' : 'Draw';
       case 'welcome':
       default:
-        return _isHebrew ? 'רשימת נרשמים' : 'enlisted playres';
+        return _isHebrew ? 'רשימת נרשמים' : 'Enlisted players';
     }
   }
 
@@ -145,6 +147,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _currentPage = _pageForKey(normalized);
       _appBarTitle = _titleForPageKey(normalized);
+      _currentPageKey = normalized;
     });
     if (persist) {
       final prefs = await SharedPreferences.getInstance();
@@ -228,7 +231,9 @@ class _HomePageState extends State<HomePage> {
                             if (Navigator.of(ctx).canPop()) {
                               Navigator.of(ctx).pop();
                             }
-                            setState(() {});
+                            setState(() {
+                              _userInfoFuture = _getUserInfo();
+                            });
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -286,18 +291,23 @@ class _HomePageState extends State<HomePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Reset all local data?'),
+        title: Text(_isHebrew
+            ? 'לאפס את כל הנתונים המקומיים?'
+            : 'Reset all local data?'),
         content: Text(
-          'This clears token, cache, and all offline pending data on this device.',
+          _isHebrew
+              ? 'הפעולה מוחקת את ההתחברות, המטמון וכל הנתונים שממתינים לשליחה במכשיר הזה.'
+              : 'This clears token, cache, and all offline pending data on this device.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel'),
+            child: Text(_isHebrew ? 'ביטול' : 'Cancel'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Reset', style: TextStyle(color: Colors.red)),
+            child: Text(_isHebrew ? 'איפוס' : 'Reset',
+                style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -321,26 +331,29 @@ class _HomePageState extends State<HomePage> {
       final action = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Pending offline updates'),
+          title: Text(
+              _isHebrew ? 'עדכונים שעוד לא נשלחו' : 'Pending offline updates'),
           content: Text(
-            'You have $pending pending actions not synced yet.\n\n'
-            'Sync before logout to avoid losing updates.',
+            _isHebrew
+                ? 'יש $pending פעולות שעוד לא נשלחו לשרת.\n\nכדאי לסנכרן לפני ההתנתקות כדי לא לאבד עדכונים.'
+                : 'You have $pending pending actions not synced yet.\n\n'
+                    'Sync before logout to avoid losing updates.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'cancel'),
-              child: Text('Cancel'),
+              child: Text(_isHebrew ? 'ביטול' : 'Cancel'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'discard'),
               child: Text(
-                'Discard & Logout',
+                _isHebrew ? 'מחק והתנתק' : 'Discard & Logout',
                 style: TextStyle(color: Colors.red),
               ),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, 'sync'),
-              child: Text('Sync & Logout'),
+              child: Text(_isHebrew ? 'סנכרן והתנתק' : 'Sync & Logout'),
             ),
           ],
         ),
@@ -358,7 +371,9 @@ class _HomePageState extends State<HomePage> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                '$stillPending items are still pending. Try again with connection or discard.',
+                _isHebrew
+                    ? 'עדיין ממתינות $stillPending פעולות. נסה שוב עם חיבור, או מחק אותן.'
+                    : '$stillPending items are still pending. Try again with connection or discard.',
               ),
             ),
           );
@@ -381,7 +396,23 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // Build a drawer icon item with tooltip and navigation functionality
+  // Switch the UI language and rebuild every screen with it.
+  Future<void> _setLanguage(bool hebrew) async {
+    if (hebrew == _isHebrew) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('isHebrew', hebrew);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => HomePage(),
+        transitionDuration: const Duration(milliseconds: 200),
+        transitionsBuilder: (_, anim, __, child) =>
+            FadeTransition(opacity: anim, child: child),
+      ),
+    );
+  }
+
+  // Build a drawer item with tooltip and navigation functionality
   Widget _buildDrawerIcon(
     BuildContext context, {
     required IconData icon,
@@ -390,35 +421,242 @@ class _HomePageState extends State<HomePage> {
     required String pageKey,
     required String title,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: () {
-          Navigator.pop(context); // Close the drawer
-          _setPage(pageKey);
-        },
-        child: Container(
-          padding: EdgeInsets.symmetric(vertical: 12.0, horizontal: 16.0),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                color: color,
-                size: 24,
-              ),
-              SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Colors.black87,
+    final bool selected = _currentPageKey == pageKey;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      child: Semantics(
+        hint: tooltip,
+        child: Material(
+          color: selected ? AppTheme.mintTint : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            onTap: () {
+              Navigator.pop(context); // Close the drawer
+              _setPage(pageKey);
+            },
+            child: Container(
+              height: 50,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    color: selected ? AppTheme.primaryGreen : color,
+                    size: 24,
                   ),
-                  overflow: TextOverflow.ellipsis,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w500,
+                        color: selected
+                            ? AppTheme.primaryDark
+                            : AppTheme.textPrimary,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLanguageToggle() {
+    Widget option(String label, bool hebrew) {
+      final bool active = _isHebrew == hebrew;
+      return Expanded(
+        child: Material(
+          color: active ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _setLanguage(hebrew),
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? AppTheme.primaryGreen : Colors.white,
+                  ),
                 ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Semantics(
+      label: _isHebrew ? 'שפה' : 'Language',
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.18),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            option('עברית', true),
+            const SizedBox(width: 4),
+            option('English', false),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDrawerHeader(String username, String email) {
+    final initial =
+        username.isNotEmpty ? username.characters.first.toUpperCase() : '?';
+    return Container(
+      color: AppTheme.appBarGreen,
+      padding: EdgeInsets.fromLTRB(
+          18, MediaQuery.of(context).padding.top + 18, 18, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 28,
+                backgroundColor: Colors.white,
+                child: Text(
+                  initial,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.primaryGreen,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      username,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        color: AppTheme.mintTint,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                // No tooltip here: tooltips inside the drawer clash with the
+                // page switch while the drawer closes (Flutter overlay bug).
+                onPressed: () => _showEditEmailDialog(email),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.white.withOpacity(0.15),
+                  foregroundColor: Colors.white,
+                ),
+                icon: Icon(Icons.edit_outlined,
+                    size: 20,
+                    semanticLabel: _isHebrew ? 'עריכת אימייל' : 'Edit email'),
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          _buildLanguageToggle(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomNav() {
+    const keys = ['welcome', 'grade', 'playground', 'wallet'];
+    int index = keys.indexOf(_currentPageKey);
+    if (index < 0) index = 4; // any other page lives under "More"
+    return NavigationBarTheme(
+      data: NavigationBarThemeData(
+        height: 66,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: AppTheme.mintTint,
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 13,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w800
+                : FontWeight.w600,
+            color: states.contains(WidgetState.selected)
+                ? AppTheme.primaryGreen
+                : AppTheme.textSecondary,
+          ),
+        ),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            size: 26,
+            color: states.contains(WidgetState.selected)
+                ? AppTheme.primaryGreen
+                : AppTheme.textSecondary,
+          ),
+        ),
+      ),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: AppTheme.outlineSoft)),
+        ),
+        child: NavigationBar(
+          selectedIndex: index,
+          onDestinationSelected: (i) {
+            if (i == 4) {
+              _scaffoldKey.currentState?.openDrawer();
+            } else {
+              _setPage(keys[i]);
+            }
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home_rounded),
+              label: _isHebrew ? 'בית' : 'Home',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.star_outline_rounded),
+              selectedIcon: const Icon(Icons.star_rounded),
+              label: _isHebrew ? 'ציונים' : 'Grades',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.groups_outlined),
+              selectedIcon: const Icon(Icons.groups_rounded),
+              label: _isHebrew ? 'קבוצות' : 'Teams',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              selectedIcon: const Icon(Icons.account_balance_wallet_rounded),
+              label: _isHebrew ? 'ארנק' : 'Wallet',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.more_horiz_rounded),
+              label: _isHebrew ? 'עוד' : 'More',
+            ),
+          ],
         ),
       ),
     );
@@ -426,338 +664,285 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveBuilder(
-      builder: (context, sizingInformation) {
-        // Determine device type and set drawer width accordingly
-        var deviceType = sizingInformation.deviceScreenType;
-        double drawerWidth;
-        switch (deviceType) {
-          case DeviceScreenType.desktop:
-            drawerWidth = 300;
-            break;
-          case DeviceScreenType.tablet:
-            drawerWidth = 250;
-            break;
-          case DeviceScreenType.watch:
-            drawerWidth = 200;
-            break;
-          default:
-            drawerWidth = MediaQuery.of(context).size.width * 0.75;
-        }
-
-        // Set AppBar title font size based on device type
-        double appBarFontSize;
-        switch (deviceType) {
-          case DeviceScreenType.desktop:
-            appBarFontSize = 28;
-            break;
-          case DeviceScreenType.tablet:
-            appBarFontSize = 24;
-            break;
-          case DeviceScreenType.watch:
-            appBarFontSize = 16;
-            break;
-          default:
-            appBarFontSize = 20;
-        }
-
-        return Directionality(
-          textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
-          child: Scaffold(
-            appBar: AppBar(
-              title: Text(
-                _appBarTitle,
-                style: GoogleFonts.akayaKanadaka(
-                  fontSize: appBarFontSize,
-                  fontWeight: FontWeight.w400,
-                  color: Colors.white,
-                ),
-              ),
-              actions: [
-                if (_showEnvBadge)
-                  Tooltip(
-                    message: 'API: ${_apiService.apiUrl}',
-                    child: Container(
-                      margin:
-                          EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _appEnv.toUpperCase() == 'LOCAL'
-                            ? Colors.green[900]
-                            : Colors.blueGrey[800],
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Center(
-                        child: Text(
-                          'FE: ${_appEnv.toUpperCase()}',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+    // Drawer width from the screen width (no LayoutBuilder at the app root:
+    // a root LayoutBuilder clashes with overlays while the drawer closes).
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double drawerWidth = screenWidth >= 600
+        ? 320
+        : (screenWidth * 0.84).clamp(0.0, 330.0).toDouble();
+    return Directionality(
+      textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: AppBar(
+          title: Text(_appBarTitle),
+          actions: [
+            if (_showEnvBadge)
+              Tooltip(
+                message: 'API: ${_apiService.apiUrl}',
+                child: Container(
+                  margin:
+                      const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Center(
+                    child: Text(
+                      'FE: ${_appEnv.toUpperCase()}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-              ],
-              backgroundColor: Colors.green[700],
-            ),
-            drawer: Drawer(
-              width: drawerWidth,
-              child: FutureBuilder<Map<String, String>>(
-                future: _getUserInfo(),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return Center(child: CircularProgressIndicator());
-                  }
-                  String username = snapshot.data?['username'] ?? 'Guest';
-                  String email = snapshot.data?['email'] ?? 'doron@gmail.com';
+                ),
+              ),
+          ],
+        ),
+        bottomNavigationBar: _buildBottomNav(),
+        drawer: Drawer(
+          width: drawerWidth,
+          backgroundColor: Colors.white,
+          child: Material(
+            color: Colors.white,
+            child: FutureBuilder<Map<String, String>>(
+              future: _userInfoFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                String username = snapshot.data?['username'] ?? 'Guest';
+                String email = snapshot.data?['email'] ?? 'doron@gmail.com';
 
-                  // Define localized text based on _isHebrew flag
-                  final loginTitle = _isHebrew ? 'התחברות/רישום' : 'Login';
-                  final loginTooltip =
-                      _isHebrew ? 'התחברות/רישום' : 'Login/Register';
-                  final homeTitle =
-                      _isHebrew ? 'רשימת נרשמים' : 'enlisted playres';
-                  final gradeTitle =
-                      _isHebrew ? 'ציוני  $username ' : "$username's Grades";
-                  final gradeTooltip = _isHebrew ? 'ציונים' : 'Grade Page';
-                  final walletTitle = _isHebrew ? 'הארנק שלי' : 'My Wallet';
-                  final walletTooltip =
-                      _isHebrew ? 'ארנק אישי' : 'Personal Wallet';
-                  final playgroundTitle =
-                      _isHebrew ? 'מגרש משחקים' : 'Playground';
-                  final settingsTitle = _isHebrew ? 'הגדרות' : 'Settings';
-                  final drawTitle = _isHebrew ? 'הגרלה' : 'Draw';
-                  final drawTooltip =
-                      _isHebrew ? 'הגרלת כדורסל' : 'Basketball Draw';
-                  final coachBoardTitle =
-                      _isHebrew ? 'לוח מאמן' : 'Coach Board';
-                  final coachBoardTooltip =
-                      _isHebrew ? 'לוח טקטי לתרגילים' : 'Tactical Coach Board';
-                  final logoutTitle = _isHebrew ? 'התנתק' : 'Logout';
-                  final resetTitle = _isHebrew
-                      ? 'איפוס נתונים מקומיים (דיבוג)'
-                      : 'Reset Local Data (Debug)';
+                final loginTitle = _isHebrew ? 'התחברות/רישום' : 'Login';
+                final loginTooltip =
+                    _isHebrew ? 'התחברות/רישום' : 'Login/Register';
+                final homeTitle =
+                    _isHebrew ? 'רשימת נרשמים' : 'Enlisted players';
+                final gradeTitle = _isHebrew ? 'הציונים שלי' : 'My grades';
+                final gradeTooltip = _isHebrew ? 'ציונים' : 'Grade Page';
+                final walletTitle = _isHebrew ? 'הארנק שלי' : 'My Wallet';
+                final walletTooltip =
+                    _isHebrew ? 'ארנק אישי' : 'Personal Wallet';
+                final playgroundTitle =
+                    _isHebrew ? 'חלוקת קבוצות' : 'Team split';
+                final settingsTitle = _isHebrew ? 'הגדרות' : 'Settings';
+                final drawTitle = _isHebrew ? 'הגרלה' : 'Draw';
+                final drawTooltip =
+                    _isHebrew ? 'הגרלת כדורסל' : 'Basketball Draw';
+                final coachBoardTitle = _isHebrew ? 'לוח מאמן' : 'Coach Board';
+                final coachBoardTooltip =
+                    _isHebrew ? 'לוח טקטי לתרגילים' : 'Tactical Coach Board';
+                final logoutTitle = _isHebrew ? 'התנתק' : 'Logout';
+                final resetTitle = _isHebrew
+                    ? 'איפוס נתונים מקומיים (דיבוג)'
+                    : 'Reset Local Data (Debug)';
 
-                  return Column(
-                    children: [
-                      UserAccountsDrawerHeader(
-                        accountName: Text(
-                          username,
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                return Column(
+                  children: [
+                    _buildDrawerHeader(username, email),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        children: [
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.home_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: homeTitle,
+                            pageKey: 'welcome',
+                            title: homeTitle,
                           ),
-                        ),
-                        accountEmail: Row(
-                          children: [
-                            Expanded(
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.star_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: gradeTooltip,
+                            pageKey: 'grade',
+                            title: gradeTitle,
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.account_balance_wallet_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: walletTooltip,
+                            pageKey: 'wallet',
+                            title: walletTitle,
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.groups_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: playgroundTitle,
+                            pageKey: 'playground',
+                            title: playgroundTitle,
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.drag_indicator_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: _isHebrew
+                                ? 'בנייה אינטראקטיבית'
+                                : 'Interactive Builder',
+                            pageKey: 'interactive_builder',
+                            title: _isHebrew
+                                ? 'בנייה אינטראקטיבית'
+                                : 'Interactive Builder',
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.sports_basketball_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: _isHebrew ? 'סקורבורד' : 'Scoreboard',
+                            pageKey: 'scoreboard',
+                            title: _isHebrew ? 'סקורבורד' : 'Scoreboard',
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.co_present_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: coachBoardTooltip,
+                            pageKey: 'coach_board',
+                            title: coachBoardTitle,
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.casino_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: drawTooltip,
+                            pageKey: 'draw',
+                            title: drawTitle,
+                          ),
+                          _buildDrawerIcon(
+                            context,
+                            icon: Icons.login_rounded,
+                            color: AppTheme.textSecondary,
+                            tooltip: loginTooltip,
+                            pageKey: 'login',
+                            title: loginTitle,
+                          ),
+                          // ADMIN SECTION - at the bottom
+                          if (_isAdmin)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
                               child: Text(
-                                email,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
+                                _isHebrew ? 'ניהול' : 'Admin',
+                                style: const TextStyle(
                                   fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textSecondary,
                                 ),
                               ),
                             ),
-                            IconButton(
-                              tooltip:
-                                  _isHebrew ? 'עריכת אימייל' : 'Edit email',
-                              icon: Icon(
-                                Icons.edit_outlined,
-                                size: 18,
-                                color: Colors.white70,
-                              ),
-                              onPressed: () => _showEditEmailDialog(email),
-                              splashRadius: 18,
-                              padding: EdgeInsets.zero,
-                              constraints: BoxConstraints(
-                                minWidth: 28,
-                                minHeight: 28,
-                              ),
-                            ),
-                          ],
-                        ),
-                        currentAccountPicture: CircleAvatar(
-                          backgroundColor: Colors.white,
-                          child: Icon(
-                            Icons.person,
-                            size: 40,
-                            color: Colors.green[700],
-                          ),
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.green[600],
-                        ),
-                      ),
-                      Expanded(
-                        child: ListView(
-                          padding: EdgeInsets.zero,
-                          children: [
+                          if (_isAdmin)
                             _buildDrawerIcon(
                               context,
-                              icon: Icons.login,
-                              color: Colors.blue[300],
-                              tooltip: loginTooltip,
-                              pageKey: 'login',
-                              title: loginTitle,
-                            ),
-                            _buildDrawerIcon(
-                              context,
-                              icon: Icons.home,
-                              color: Colors.green[300],
-                              tooltip: homeTitle,
-                              pageKey: 'welcome',
-                              title: homeTitle,
-                            ),
-                            _buildDrawerIcon(
-                              context,
-                              icon: Icons.grade,
-                              color: Colors.orange[300],
-                              tooltip: gradeTooltip,
-                              pageKey: 'grade',
-                              title: gradeTitle,
-                            ),
-                            _buildDrawerIcon(
-                              context,
-                              icon: Icons.account_balance_wallet,
-                              color: Colors.teal[400],
-                              tooltip: walletTooltip,
-                              pageKey: 'wallet',
-                              title: walletTitle,
-                            ),
-                            _buildDrawerIcon(
-                              context,
-                              icon: Icons.group,
-                              color: Colors.teal[300],
-                              tooltip: playgroundTitle,
-                              pageKey: 'playground',
-                              title: playgroundTitle,
-                            ),
-                            _buildDrawerIcon(
-                              context,
-                              icon: Icons.drag_indicator,
-                              color: Colors.indigo[300],
+                              icon: Icons.manage_accounts_rounded,
+                              color: AppTheme.textSecondary,
                               tooltip: _isHebrew
-                                  ? 'בנייה אינטראקטיבית'
-                                  : 'Interactive Builder',
-                              pageKey: 'interactive_builder',
+                                  ? 'ניהול שחקנים'
+                                  : 'Player Management',
+                              pageKey: 'player_management',
                               title: _isHebrew
-                                  ? 'בנייה אינטראקטיבית'
-                                  : 'Interactive Builder',
+                                  ? 'ניהול שחקנים'
+                                  : 'Player Management',
                             ),
+                          if (_isAdmin)
                             _buildDrawerIcon(
                               context,
-                              icon: Icons.sports_basketball,
-                              color: Colors.orange[400],
-                              tooltip: _isHebrew ? 'סקורבורד' : 'Scoreboard',
-                              pageKey: 'scoreboard',
-                              title: _isHebrew ? 'סקורבורד' : 'Scoreboard',
+                              icon: Icons.insights_rounded,
+                              color: AppTheme.textSecondary,
+                              tooltip: _isHebrew
+                                  ? 'סיכום פיננסי'
+                                  : 'Financial Summary',
+                              pageKey: 'financial_summary',
+                              title: _isHebrew
+                                  ? 'סיכום פיננסי'
+                                  : 'Financial Summary',
                             ),
-                            // ADMIN SECTION - at the bottom
-                            if (_isAdmin) Divider(height: 20),
-                            if (_isAdmin)
-                              _buildDrawerIcon(
-                                context,
-                                icon: Icons.manage_accounts,
-                                color: Colors.purple[300],
-                                tooltip: _isHebrew
-                                    ? 'ניהול שחקנים'
-                                    : 'Player Management',
-                                pageKey: 'player_management',
-                                title: _isHebrew
-                                    ? 'ניהול שחקנים'
-                                    : 'Player Management',
-                              ),
-                            if (_isAdmin)
-                              _buildDrawerIcon(
-                                context,
-                                icon: Icons.account_balance_wallet,
-                                color: Colors.teal[400],
-                                tooltip: _isHebrew
-                                    ? 'סיכום פיננסי'
-                                    : 'Financial Summary',
-                                pageKey: 'financial_summary',
-                                title: _isHebrew
-                                    ? 'סיכום פיננסי'
-                                    : 'Financial Summary',
-                              ),
-                            if (_isAdmin)
-                              _buildDrawerIcon(
-                                context,
-                                icon: Icons.account_balance,
-                                color: Colors.brown[400],
-                                tooltip: 'Hall Payments',
-                                pageKey: 'hall_payments',
-                                title: 'Hall Payments',
-                              ),
-                            if (_isAdmin)
-                              _buildDrawerIcon(
-                                context,
-                                icon: Icons.settings,
-                                color: Colors.grey[600],
-                                tooltip: settingsTitle,
-                                pageKey: 'settings',
-                                title: settingsTitle,
-                              ),
+                          if (_isAdmin)
                             _buildDrawerIcon(
                               context,
-                              icon: Icons.co_present,
-                              color: Colors.blueGrey[500],
-                              tooltip: coachBoardTooltip,
-                              pageKey: 'coach_board',
-                              title: coachBoardTitle,
+                              icon: Icons.account_balance_rounded,
+                              color: AppTheme.textSecondary,
+                              tooltip:
+                                  _isHebrew ? 'תשלומי אולם' : 'Hall Payments',
+                              pageKey: 'hall_payments',
+                              title:
+                                  _isHebrew ? 'תשלומי אולם' : 'Hall Payments',
                             ),
+                          if (_isAdmin)
                             _buildDrawerIcon(
                               context,
-                              icon: Icons.casino,
-                              color: Colors.amber[700],
-                              tooltip: drawTooltip,
-                              pageKey: 'draw',
-                              title: drawTitle,
+                              icon: Icons.settings_rounded,
+                              color: AppTheme.textSecondary,
+                              tooltip: settingsTitle,
+                              pageKey: 'settings',
+                              title: settingsTitle,
+                            ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                        child: Column(
+                          children: [
+                            if (_showEnvBadge)
+                              ListTile(
+                                leading: Icon(Icons.cleaning_services,
+                                    color: Colors.orange[700]),
+                                title: Text(
+                                  resetTitle,
+                                  style: const TextStyle(fontSize: 15),
+                                ),
+                                onTap: () async {
+                                  await _handleDebugReset();
+                                },
+                              ),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 50,
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  backgroundColor: const Color(0xFFFDECEC),
+                                  foregroundColor: const Color(0xFFB3261E),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                        AppTheme.radiusMd),
+                                  ),
+                                ),
+                                onPressed: () async {
+                                  await _handleLogout();
+                                },
+                                icon: const Icon(Icons.logout_rounded),
+                                label: Text(
+                                  logoutTitle,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      Divider(),
-                      if (_showEnvBadge)
-                        ListTile(
-                          leading: Icon(Icons.cleaning_services,
-                              color: Colors.orange[700]),
-                          title: Text(
-                            resetTitle,
-                            style: TextStyle(
-                              fontSize: 14,
-                            ),
-                          ),
-                          onTap: () async {
-                            await _handleDebugReset();
-                          },
-                        ),
-                      ListTile(
-                        leading: Icon(Icons.logout, color: Colors.red),
-                        title: Text(
-                          logoutTitle,
-                          style: TextStyle(
-                            fontSize: 16,
-                          ),
-                        ),
-                        onTap: () async {
-                          await _handleLogout();
-                        },
-                      ),
-                    ],
-                  );
-                },
-              ),
+                    ),
+                  ],
+                );
+              },
             ),
-            body: _currentPage,
           ),
-        );
-      },
+        ),
+        body: _currentPage,
+      ),
     );
   }
 }

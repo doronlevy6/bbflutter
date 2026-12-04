@@ -2,7 +2,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../services/text_scale.dart';
 
 class SettingsPage extends StatefulWidget {
   @override
@@ -50,6 +52,7 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         accessDenied = true;
         _accessChecked = true;
+        _isHebrew = prefs.getBool('isHebrew') ?? false;
       });
       return;
     }
@@ -135,16 +138,19 @@ class _SettingsPageState extends State<SettingsPage> {
         final queued = response['queued'] == true;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(queued
-                ? 'Saved offline. Will sync when online.'
-                : 'Cost updated'),
-            backgroundColor: queued ? Colors.orange : Colors.green));
+                ? _t('נשמר ללא חיבור. יסונכרן כשיהיה אינטרנט.',
+                    'Saved offline. Will sync when online.')
+                : _t('העלות עודכנה', 'Cost updated')),
+            backgroundColor: queued ? AppTheme.warning : AppTheme.primaryGreen));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(response['message']), backgroundColor: Colors.red));
+            content: Text(response['message']),
+            backgroundColor: AppTheme.danger));
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('שגיאה: $e', 'Error: $e')),
+          backgroundColor: AppTheme.danger));
     } finally {
       setState(() => _isLoading = false);
     }
@@ -165,18 +171,21 @@ class _SettingsPageState extends State<SettingsPage> {
         final queued = response['queued'] == true;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(queued
-                ? 'Saved offline. Will sync when online.'
-                : 'Hall cost updated'),
-            backgroundColor: queued ? Colors.orange : Colors.green));
+                ? _t('נשמר ללא חיבור. יסונכרן כשיהיה אינטרנט.',
+                    'Saved offline. Will sync when online.')
+                : _t('עלות האולם עודכנה', 'Hall cost updated')),
+            backgroundColor: queued ? AppTheme.warning : AppTheme.primaryGreen));
         if (!queued) await _loadHallSettings();
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(response['message'] ?? 'Save failed'),
-            backgroundColor: Colors.red));
+            content: Text(
+                response['message'] ?? _t('השמירה נכשלה', 'Save failed')),
+            backgroundColor: AppTheme.danger));
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('שגיאה: $e', 'Error: $e')),
+          backgroundColor: AppTheme.danger));
     } finally {
       setState(() => _isLoading = false);
     }
@@ -184,7 +193,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   String _formatDeployedAt() {
     if (_deployedAtRaw.isEmpty) {
-      return 'Not available (local/dev build)';
+      return _t('לא זמין (גרסת פיתוח מקומית)', 'Not available (local/dev build)');
     }
     final parsed = DateTime.tryParse(_deployedAtRaw);
     if (parsed == null) {
@@ -195,6 +204,222 @@ class _SettingsPageState extends State<SettingsPage> {
     return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
   }
 
+  // ---------- UI helpers (visual only) ----------
+
+  static const Color _trackColor = Color(0xFFE6ECE8);
+  static const Color _rowDivider = Color(0xFFEDF2EE);
+
+  String _t(String he, String en) => _isHebrew ? he : en;
+
+  TextDirection get _dir => _isHebrew ? TextDirection.rtl : TextDirection.ltr;
+
+  Widget _iconCircle(IconData icon,
+      {Color bg = AppTheme.mintTint,
+      Color fg = AppTheme.primaryGreen,
+      double size = 40}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      child: Icon(icon, color: fg, size: size * 0.5),
+    );
+  }
+
+  /// White rounded section card with a bold title (and optional icon).
+  Widget _sectionCard({
+    String? title,
+    IconData? icon,
+    String? subtitle,
+    required List<Widget> children,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(18),
+  }) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Row(
+              children: [
+                if (icon != null) ...[
+                  _iconCircle(icon, size: 40),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.4,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+          if (title != null) const SizedBox(height: 14),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  /// Large two-option segmented control (same look as the wallet tabs).
+  Widget _segmented<T>({
+    required List<MapEntry<T, String>> options,
+    required T selected,
+    required void Function(T) onChanged,
+    List<IconData?>? icons,
+  }) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: _trackColor,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          for (int i = 0; i < options.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: options[i].key == selected,
+                label: options[i].value,
+                child: Material(
+                  color: options[i].key == selected
+                      ? Colors.white
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => onChanged(options[i].key),
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icons != null && icons[i] != null) ...[
+                            Icon(
+                              icons[i],
+                              size: 20,
+                              color: options[i].key == selected
+                                  ? AppTheme.primaryGreen
+                                  : AppTheme.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              options[i].value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: options[i].key == selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: options[i].key == selected
+                                    ? AppTheme.primaryGreen
+                                    : AppTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _primaryButton({
+    required String label,
+    required VoidCallback? onPressed,
+    required bool loading,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      height: 54,
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+        child: loading
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2.4, color: Colors.white),
+              )
+            : Text(label, style: const TextStyle(fontSize: 17)),
+      ),
+    );
+  }
+
+  Widget _versionRow(String label, String value, {bool isLast = false}) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: isLast
+            ? null
+            : const Border(bottom: BorderSide(color: _rowDivider)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: SelectableText(
+                value,
+                textAlign: _isHebrew ? TextAlign.left : TextAlign.right,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_accessChecked) {
@@ -202,186 +427,218 @@ class _SettingsPageState extends State<SettingsPage> {
     }
 
     if (accessDenied) {
-      return Center(
-        child: Text('Access Denied',
-            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+      // Text size is for everyone, even without admin access.
+      return Directionality(
+        textDirection: _dir,
+        child: Stack(
+          children: [
+            AppTheme.background(),
+            SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionCard(children: [TextSizeControl()]),
+                  _sectionCard(
+                    children: [
+                      Column(
+                        children: [
+                          const SizedBox(height: 8),
+                          _iconCircle(Icons.lock_outline,
+                              bg: const Color(0xFFFDECEA),
+                              fg: AppTheme.danger,
+                              size: 64),
+                          const SizedBox(height: 14),
+                          Text(
+                            _t('אין הרשאת גישה', 'Access Denied'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.danger,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _t('ההגדרות זמינות למנהלים בלבד.',
+                                'Settings are available to admins only.'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
     }
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(16.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Directionality(
+      textDirection: _dir,
+      child: Stack(
         children: [
-          Text('Default Game Cost (Amount per player per game):'),
-          SizedBox(height: 8),
-          if (_teamSettingsCached)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('Showing cached data (offline)',
-                  style: TextStyle(color: Colors.orange[700], fontSize: 12)),
-            ),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _costController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    prefixIcon: Icon(Icons.attach_money),
-                    border: OutlineInputBorder(),
-                    labelText: 'Cost',
-                  ),
-                ),
-              ),
-              SizedBox(width: 12),
-              ElevatedButton(
-                onPressed: _isLoading ? null : _saveCost,
-                child: _isLoading
-                    ? SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text('Save Cost'),
-              ),
-            ],
-          ),
-          SizedBox(height: 24),
-          Text('Default Hall Cost (Amount paid to hall per game):'),
-          SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _hallCostController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    prefixIcon: Icon(Icons.home_work),
-                    border: OutlineInputBorder(),
-                    labelText: 'Hall Cost',
-                  ),
-                ),
-              ),
-              SizedBox(width: 12),
-              ElevatedButton(
-                onPressed: _isLoading ? null : _saveHallCost,
-                child: _isLoading
-                    ? SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text('Save Hall Cost'),
-              ),
-            ],
-          ),
-          Divider(height: 40),
-          Text(
-            'Team Sport Type:',
-            style: TextStyle(fontSize: 18),
-          ),
-          DropdownButton<String>(
-            value: _selectedSport,
-            items: [
-              DropdownMenuItem(
-                child: Text('Basketball'),
-                value: 'bb',
-              ),
-              DropdownMenuItem(
-                child: Text('Football'),
-                value: 'fb',
-              ),
-            ],
-            onChanged: (value) {
-              setState(() {
-                _selectedSport = value!;
-              });
-              _saveSettings();
-            },
-          ),
-          SizedBox(height: 24),
-          Text(
-            'Language:',
-            style: TextStyle(fontSize: 18),
-          ),
-          Row(
-            children: [
-              Radio<bool>(
-                value: false,
-                groupValue: _isHebrew,
-                onChanged: (value) {
-                  setState(() {
-                    _isHebrew = value!;
-                  });
-                  _saveSettings();
-                },
-              ),
-              Text('English'),
-              Radio<bool>(
-                value: true,
-                groupValue: _isHebrew,
-                onChanged: (value) {
-                  setState(() {
-                    _isHebrew = value!;
-                  });
-                  _saveSettings();
-                },
-              ),
-              Text('עברית'),
-            ],
-          ),
-          Divider(height: 40),
-          Text(
-            'App Version',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-          SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.grey[100],
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.grey[300]!),
-            ),
+          AppTheme.background(),
+          SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Version: $_appVersion',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                // 1. Text size (always first)
+                _sectionCard(children: [TextSizeControl()]),
+
+                // 2. App version (moved up so it is easy to find)
+                _sectionCard(
+                  title: _t('גרסת האפליקציה', 'App version'),
+                  icon: Icons.info_outline,
+                  children: [
+                    _versionRow(_t('גרסה', 'Version'), _appVersion,
+                        isLast: false),
+                    _versionRow(
+                      _t('פריסה אחרונה', 'Last Deploy'),
+                      _formatDeployedAt(),
+                      isLast: _buildGitSha.isEmpty,
+                    ),
+                    if (_buildGitSha.isNotEmpty)
+                      _versionRow(_t('מזהה בנייה', 'Build SHA'), _buildGitSha,
+                          isLast: true),
+                  ],
                 ),
-                SizedBox(height: 4),
-                Text(
-                  'Last Deploy: ${_formatDeployedAt()}',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+
+                // 3. Language
+                _sectionCard(
+                  title: _t('שפה', 'Language'),
+                  icon: Icons.language,
+                  children: [
+                    _segmented<bool>(
+                      options: [
+                        MapEntry(true, 'עברית'),
+                        MapEntry(false, 'English'),
+                      ],
+                      selected: _isHebrew,
+                      onChanged: (value) {
+                        setState(() {
+                          _isHebrew = value;
+                        });
+                        _saveSettings();
+                      },
+                    ),
+                  ],
                 ),
-                if (_buildGitSha.isNotEmpty) ...[
-                  SizedBox(height: 4),
-                  Text(
-                    'Build SHA: $_buildGitSha',
-                    style: TextStyle(fontSize: 12, color: Colors.grey[700]),
-                  ),
-                ],
+
+                // 4. Sport type
+                _sectionCard(
+                  title: _t('סוג קבוצה', 'Team sport type'),
+                  icon: Icons.sports,
+                  children: [
+                    _segmented<String>(
+                      options: [
+                        MapEntry('bb', _t('כדורסל', 'Basketball')),
+                        MapEntry('fb', _t('כדורגל', 'Football')),
+                      ],
+                      icons: const [
+                        Icons.sports_basketball,
+                        Icons.sports_soccer,
+                      ],
+                      selected: _selectedSport,
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedSport = value;
+                        });
+                        _saveSettings();
+                      },
+                    ),
+                  ],
+                ),
+
+                // 5. Default game cost
+                _sectionCard(
+                  title: _t('עלות משחק ברירת מחדל', 'Default game cost'),
+                  icon: Icons.payments_outlined,
+                  subtitle: _t('סכום לכל שחקן עבור כל משחק',
+                      'Amount per player per game'),
+                  children: [
+                    if (_teamSettingsCached)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          _t('מוצגים נתונים שמורים (ללא חיבור)',
+                              'Showing cached data (offline)'),
+                          style: const TextStyle(
+                              color: AppTheme.warning,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    TextField(
+                      controller: _costController,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(fontSize: 17),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.attach_money),
+                        labelText: _t('עלות', 'Cost'),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _primaryButton(
+                      label: _t('שמירת עלות', 'Save Cost'),
+                      onPressed: _isLoading ? null : _saveCost,
+                      loading: _isLoading,
+                    ),
+                  ],
+                ),
+
+                // 6. Default hall cost
+                _sectionCard(
+                  title: _t('עלות אולם ברירת מחדל', 'Default hall cost'),
+                  icon: Icons.home_work_outlined,
+                  subtitle: _t('הסכום שמשולם לאולם עבור כל משחק',
+                      'Amount paid to the hall per game'),
+                  children: [
+                    TextField(
+                      controller: _hallCostController,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(fontSize: 17),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.home_work),
+                        labelText: _t('עלות אולם', 'Hall Cost'),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _primaryButton(
+                      label: _t('שמירת עלות אולם', 'Save Hall Cost'),
+                      onPressed: _isLoading ? null : _saveHallCost,
+                      loading: _isLoading,
+                    ),
+                  ],
+                ),
+
+                // 7. Player cost overrides
+                _sectionCard(
+                  title: _t('עלויות מותאמות לשחקנים', 'Player cost overrides'),
+                  icon: Icons.group_outlined,
+                  subtitle: _t(
+                      'קביעת עלות משחק ייחודית לשחקן (גוברת על ברירת המחדל). השאר ריק או 0 כדי להשתמש בברירת המחדל.',
+                      'Set specific game cost for individual players (overrides default). Leave empty/0 to use default.'),
+                  children: [
+                    _isLoadingPlayers
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 20),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        : _buildPlayersTable(),
+                  ],
+                ),
               ],
             ),
           ),
-          Divider(height: 40),
-          Text(
-            'Player Cost Overrides',
-            style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-                color: Colors.orange[800]),
-          ),
-          SizedBox(height: 8),
-          Text(
-            'Set specific game cost for individual players (overrides default). Leave empty/0 to use default.',
-            style: TextStyle(color: Colors.grey[600], fontSize: 13),
-          ),
-          SizedBox(height: 16),
-          _isLoadingPlayers
-              ? Center(child: CircularProgressIndicator())
-              : _buildPlayersTable(),
         ],
       ),
     );
@@ -430,81 +687,125 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildPlayersTable() {
-    return ListView.builder(
-      shrinkWrap: true,
-      physics: NeverScrollableScrollPhysics(),
-      itemCount: _players.length,
-      itemBuilder: (context, index) {
-        final player = _players[index];
-        final username = player['username'];
-        // Placeholder for custom cost until backend is updated
-        final customCost = player['custom_game_cost'] ?? '';
+    if (_players.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          _t('אין שחקנים להצגה', 'No players to show'),
+          style: const TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+        ),
+      );
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (int index = 0; index < _players.length; index++)
+            _buildPlayerRow(_players[index], isLast: index == _players.length - 1),
+        ],
+      ),
+    );
+  }
 
-        return Card(
-          margin: EdgeInsets.symmetric(vertical: 4),
-          child: ListTile(
-            title:
-                Text(username, style: TextStyle(fontWeight: FontWeight.bold)),
-            trailing: SizedBox(
-              width: 100,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      decoration: InputDecoration(
-                        hintText: 'Default',
-                        isDense: true,
-                        contentPadding: EdgeInsets.all(8),
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                      // Controller management for list view is tricky.
-                      // For simplicity, we'll use a dialog to edit.
-                      enabled: false,
-                      controller: TextEditingController(
-                          text:
-                              customCost != null ? customCost.toString() : ''),
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.edit, size: 20, color: Colors.blue),
-                    onPressed: () => _showEditCostDialog(username, customCost),
-                  )
-                ],
+  Widget _buildPlayerRow(dynamic player, {required bool isLast}) {
+    final username = player['username'];
+    // Placeholder for custom cost until backend is updated
+    final customCost = player['custom_game_cost'] ?? '';
+    final hasCustom = customCost.toString().isNotEmpty;
+
+    return InkWell(
+      onTap: () => _showEditCostDialog(username, customCost),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+        decoration: BoxDecoration(
+          border: isLast
+              ? null
+              : const Border(bottom: BorderSide(color: _rowDivider)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                username.toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
               ),
             ),
-          ),
-        );
-      },
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: hasCustom ? AppTheme.mintTint : AppTheme.surfaceMuted,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                hasCustom
+                    ? customCost.toString()
+                    : _t('ברירת מחדל', 'Default'),
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: hasCustom
+                      ? AppTheme.primaryGreen
+                      : AppTheme.textSecondary,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: _t('עריכה', 'Edit'),
+              icon: const Icon(Icons.edit_outlined,
+                  size: 24, color: AppTheme.primaryGreen),
+              onPressed: () => _showEditCostDialog(username, customCost),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   void _showEditCostDialog(String username, dynamic currentCost) {
-    TextEditingController _editController =
+    TextEditingController editController =
         TextEditingController(text: currentCost?.toString() ?? '');
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Edit Cost for $username'),
-        content: TextField(
-          controller: _editController,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: 'Cost per game'),
+      builder: (context) => Directionality(
+        textDirection: _dir,
+        child: AlertDialog(
+          title: Text(_t('עריכת עלות עבור $username', 'Edit Cost for $username')),
+          content: TextField(
+            controller: editController,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 17),
+            decoration:
+                InputDecoration(labelText: _t('עלות למשחק', 'Cost per game')),
+          ),
+          actions: [
+            TextButton(
+              child: Text(_t('ביטול', 'Cancel')),
+              onPressed: () => Navigator.pop(context),
+            ),
+            ElevatedButton(
+              child: Text(_t('שמירה', 'Save')),
+              onPressed: () {
+                _updatePlayerCost(username, editController.text);
+                Navigator.pop(context);
+              },
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            child: Text('Cancel'),
-            onPressed: () => Navigator.pop(context),
-          ),
-          ElevatedButton(
-            child: Text('Save'),
-            onPressed: () {
-              _updatePlayerCost(username, _editController.text);
-              Navigator.pop(context);
-            },
-          ),
-        ],
       ),
     );
   }
@@ -523,15 +824,17 @@ class _SettingsPageState extends State<SettingsPage> {
         final queued = response['queued'] == true;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(queued
-                ? 'Saved offline. Will sync when online.'
-                : 'Updated $username'),
-            backgroundColor: queued ? Colors.orange : Colors.green));
+                ? _t('נשמר ללא חיבור. יסונכרן כשיהיה אינטרנט.',
+                    'Saved offline. Will sync when online.')
+                : _t('עודכן: $username', 'Updated $username')),
+            backgroundColor: queued ? AppTheme.warning : AppTheme.primaryGreen));
         _loadTeamSettings(); // Refresh
         _loadPlayers();
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('שגיאה: $e', 'Error: $e')),
+          backgroundColor: AppTheme.danger));
     }
   }
 }

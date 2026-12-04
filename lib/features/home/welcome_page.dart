@@ -5,7 +5,7 @@ import '../../managers/asset_manager.dart';
 import '../../models/player.dart'; // Adjust the path accordingly
 import '../../services/api_service.dart';
 import 'package:socket_io_client/socket_io_client.dart' as IO;
-import 'package:responsive_builder/responsive_builder.dart';
+import '../../config/theme.dart';
 
 const String kUserKey = 'user';
 const String kEnlistedPlayersKey = 'enlistedPlayers';
@@ -54,6 +54,12 @@ class _WelcomePageState extends State<WelcomePage> {
   void dispose() {
     socket.dispose();
     super.dispose();
+  }
+
+  // Server answers and socket events can arrive after the user left this page.
+  @override
+  void setState(VoidCallback fn) {
+    if (mounted) super.setState(fn);
   }
 
   Future<void> _loadTeamImage() async {
@@ -203,193 +209,87 @@ class _WelcomePageState extends State<WelcomePage> {
     });
   }
 
+  static const int _kMaxPlayers = 12;
+
   @override
   Widget build(BuildContext context) {
-    // Define localized text strings
-    String playNextGameText = _isHebrew ? 'שחק במשחק הבא' : 'Play Next Game';
-    String totalEnlistedText = _isHebrew ? 'סה"כ רשומים: ' : 'Total Enlisted: ';
-    String noPlayersText = _isHebrew ? 'אין שחקנים רשומים.' : 'No players enlisted.';
+    final bool isEnlisted = enlistedPlayers.contains(user);
+    final int myIndex = enlistedPlayers.indexOf(user);
+    final bool playing = isEnlisted && myIndex < _kMaxPlayers;
+    final bool standby = isEnlisted && myIndex >= _kMaxPlayers;
+    final bool listFull = enlistedPlayers.length >= _kMaxPlayers;
 
-    // Build greeting message based on enrollment status
-    String greetingMessage;
-    if (enlistedPlayers.contains(user)) {
-      int index = enlistedPlayers.indexOf(user);
-      if (index < 12) {
-        greetingMessage = _isHebrew
-            ? 'שלום $user, אתה משחק במשחק הבא!'
-            : 'Hello $user, you\'re playing in the next game!';
-      } else {
-        greetingMessage = _isHebrew
-            ? 'שלום $user, אתה בהמתנה.\nאנא הישאר זמין לעדכונים.'
-            : 'Hello $user, you are on standby.\nPlease stay available for updates.';
-      }
-    } else {
-      if (enlistedPlayers.length < 12) {
-        greetingMessage = _isHebrew
-            ? 'שלום $user, כדי להירשם למשחק הבא, לחץ על כפתור "$playNextGameText".'
-            : 'Hello $user, to sign up for the next game, please click the "$playNextGameText" button.';
-      } else if (enlistedPlayers.length >= 12) {
-        greetingMessage = _isHebrew
-            ? 'שלום $user, לחץ על "$playNextGameText" כדי להצטרף לרשימת ההמתנה.'
-            : 'Hello $user, click the "$playNextGameText" button to join the standby list.';
-      } else {
-        greetingMessage = _isHebrew ? 'שלום $user!' : 'Hello $user!';
-      }
-    }
+    final String statusText = playing
+        ? (_isHebrew ? 'אתה משחק במשחק הבא!' : "You're playing in the next game!")
+        : standby
+            ? (_isHebrew ? 'אתה ברשימת ההמתנה. הישאר זמין לעדכונים.' : 'You are on standby. Stay available for updates.')
+            : listFull
+                ? (_isHebrew ? 'הרשימה מלאה. אפשר להצטרף להמתנה.' : 'The list is full. You can join the standby list.')
+                : (_isHebrew ? 'עדיין לא נרשמת למשחק הבא.' : "You haven't signed up for the next game yet.");
+    final IconData statusIcon = playing
+        ? Icons.check_circle_rounded
+        : standby
+            ? Icons.hourglass_top_rounded
+            : Icons.sports_basketball_rounded;
 
-    int totalPlayers = overallPlayersRankings.length;
-    int ratedPlayers = playersRankings.length;
-    int remaining = totalPlayers - ratedPlayers;
-    String ratingMessage = _isHebrew
-        ? 'דירגת $ratedPlayers שחקנים. אנא דרג עוד $remaining שחקנים.'
-        : 'You have rated $ratedPlayers players. Please rate $remaining more players.';
+    final int totalPlayers = overallPlayersRankings.length;
+    final int ratedPlayers = playersRankings.length;
+    final int remaining = (totalPlayers - ratedPlayers).clamp(0, 9999);
 
     return Directionality(
       textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
       child: Stack(
         children: [
-          // רקע עם תמונת ball-logo.png שקופה
-          Opacity(
-            opacity: 0.2,
-            child: Image.asset(
-              'assets/images/reka.webp',
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: double.infinity,
+          Positioned.fill(
+            child: Opacity(
+              opacity: 0.10,
+              child: Image.asset('assets/images/reka.webp', fit: BoxFit.cover),
             ),
           ),
           Scaffold(
             backgroundColor: Colors.transparent,
-            body: Padding(
-              padding: EdgeInsets.all(12.0),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: ResponsiveBuilder(
-                      builder: (context, sizingInformation) {
-                        int playerFlex;
-                        int greetingFlex;
-                        if (sizingInformation.deviceScreenType == DeviceScreenType.mobile) {
-                          playerFlex = 4;
-                          greetingFlex = 6;
-                        } else if (sizingInformation.deviceScreenType == DeviceScreenType.tablet) {
-                          playerFlex = 3;
-                          greetingFlex = 7;
-                        } else {
-                          playerFlex = 3;
-                          greetingFlex = 7;
-                        }
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: playerFlex,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (!widget.showOnlyTeams) ...[
-                                    EnlistButton(
-                                      onPressed: _enlistForGame,
-                                      buttonText: playNextGameText,
-                                      imagePath: _teamImagePath,
-                                    ),
-                                    SizedBox(height: 10),
-                                    Text(
-                                      '$totalEnlistedText${enlistedPlayers.length}',
-                                      style: TextStyle(
-                                          color: Colors.green[800],
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14),
-                                    ),
-                                    SizedBox(height: 8),
-                                    Expanded(
-                                      child: enlistedPlayers.isNotEmpty
-                                          ? ListView.builder(
-                                        itemCount: enlistedPlayers.length,
-                                        itemBuilder: (context, index) {
-                                          return Card(
-                                            elevation: 1,
-                                            margin: EdgeInsets.symmetric(vertical: 1),
-                                            child: ListTile(
-                                              contentPadding: EdgeInsets.symmetric(horizontal: 4.0),
-                                              visualDensity: VisualDensity(horizontal: -4, vertical: -4),
-                                              minVerticalPadding: 0,
-                                              dense: true,
-                                              leading: Padding(
-                                                padding: EdgeInsets.only(left: 2.0),
-                                                child: Icon(
-                                                  Icons.person,
-                                                  color: Colors.green[700],
-                                                  size: 16,
-                                                ),
-                                              ),
-                                              horizontalTitleGap: 5.0,
-                                              title: Text(
-                                                enlistedPlayers[index],
-                                                style: TextStyle(
-                                                  color: Colors.green[700],
-                                                  fontSize: 14,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      )
-                                          : Center(
-                                        child: Text(
-                                          noPlayersText,
-                                          style: TextStyle(
-                                              color: Colors.green[700],
-                                              fontSize: 14),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            SizedBox(width: 12),
-                            Expanded(
-                              flex: greetingFlex,
-                              child: Center(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    // Balance Card
-                                    if (!_loadingBalance && _balanceData != null) ...[
-                                      _buildBalanceCard(),
-                                      SizedBox(height: 20),
-                                    ],
-                                    Text(
-                                      greetingMessage,
-                                      style: TextStyle(
-                                        color: Colors.green[800],
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    SizedBox(height: 20),
-                                    Text(
-                                      ratingMessage,
-                                      style: TextStyle(
-                                        color: Colors.green[800],
-                                        fontSize: 18,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                  SizedBox(height: 12),
-                ],
+            body: SafeArea(
+              top: false,
+              child: RefreshIndicator(
+                color: AppTheme.primaryGreen,
+                onRefresh: () async {
+                  await _fetchData();
+                  await _fetchPlayerBalance();
+                },
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                  children: [
+                    _buildHeroCard(statusText, statusIcon),
+                    if (!_loadingBalance && _balanceData != null) ...[
+                      const SizedBox(height: 14),
+                      _buildBalanceCard(),
+                    ],
+                    if (!widget.showOnlyTeams) ...[
+                      const SizedBox(height: 14),
+                      EnlistButton(
+                        onPressed: _enlistForGame,
+                        buttonText: isEnlisted
+                            ? (_isHebrew ? 'רשום למשחק הבא' : 'Signed up for the next game')
+                            : (listFull
+                                ? (_isHebrew ? 'הצטרף לרשימת ההמתנה' : 'Join the standby list')
+                                : (_isHebrew ? 'שחק במשחק הבא' : 'Play Next Game')),
+                        imagePath: _teamImagePath,
+                        done: isEnlisted,
+                      ),
+                    ],
+                    if (totalPlayers > 0) ...[
+                      const SizedBox(height: 14),
+                      _buildRatingCard(ratedPlayers, totalPlayers, remaining),
+                    ],
+                    if (!widget.showOnlyTeams) ...[
+                      const SizedBox(height: 22),
+                      _buildEnlistedHeader(),
+                      const SizedBox(height: 10),
+                      _buildEnlistedList(),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -398,67 +298,329 @@ class _WelcomePageState extends State<WelcomePage> {
     );
   }
 
+  Widget _buildHeroCard(String statusText, IconData statusIcon) {
+    final name = user.isEmpty ? (_isHebrew ? 'אורח' : 'Guest') : user;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryGreen,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg + 4),
+        boxShadow: AppTheme.softShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            (_isHebrew ? 'שלום,' : 'Hello,'),
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.85),
+              fontSize: 18,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 32,
+              fontWeight: FontWeight.w800,
+              height: 1.15,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.16),
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            ),
+            child: Row(
+              children: [
+                Icon(statusIcon, color: AppTheme.accentGreen, size: 26),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    statusText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRatingCard(int rated, int total, int remaining) {
+    final double progress = total == 0 ? 0 : (rated / total).clamp(0.0, 1.0);
+    final bool done = remaining == 0;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                done ? Icons.verified_rounded : Icons.star_rounded,
+                color: done ? AppTheme.primaryGreen : AppTheme.warning,
+                size: 26,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  done ? (_isHebrew ? 'דירגת את כל השחקנים' : 'You rated all players') : (_isHebrew ? 'הדירוגים שלך' : 'Your ratings'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                '$rated/$total',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.primaryGreen,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 10,
+              backgroundColor: AppTheme.surfaceMuted,
+              color: AppTheme.primaryGreen,
+            ),
+          ),
+          if (!done) ...[
+            const SizedBox(height: 10),
+            Text(
+              (_isHebrew ? 'נשארו עוד $remaining שחקנים לדירוג' : '$remaining more players to rate'),
+              style: const TextStyle(
+                fontSize: 15,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEnlistedHeader() {
+    return Row(
+      children: [
+        Text(
+          (_isHebrew ? 'רשימת נרשמים' : 'Enlisted players'),
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            color: AppTheme.textPrimary,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: AppTheme.mintTint,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            '${enlistedPlayers.length}',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.primaryGreen,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEnlistedList() {
+    if (enlistedPlayers.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+        decoration: AppTheme.cardDecoration(),
+        child: Center(
+          child: Text(
+            (_isHebrew ? 'אין עדיין שחקנים רשומים' : 'No players enlisted yet'),
+            style: TextStyle(fontSize: 17, color: AppTheme.textSecondary),
+          ),
+        ),
+      );
+    }
+    return Container(
+      decoration: AppTheme.cardDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (int i = 0; i < enlistedPlayers.length; i++) ...[
+            if (i == _kMaxPlayers)
+              Container(
+                width: double.infinity,
+                color: AppTheme.surfaceMuted,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(
+                  (_isHebrew ? 'רשימת המתנה' : 'Standby'),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+            _buildEnlistedRow(i),
+            if (i != enlistedPlayers.length - 1 && i != _kMaxPlayers - 1)
+              const Divider(height: 1, indent: 16, endIndent: 16),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEnlistedRow(int i) {
+    final name = enlistedPlayers[i];
+    final bool me = name == user;
+    final bool waiting = i >= _kMaxPlayers;
+    return Container(
+      color: me ? AppTheme.mintTint : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: waiting ? AppTheme.surfaceMuted : AppTheme.primaryGreen,
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              '${i + 1}',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: waiting ? AppTheme.textSecondary : Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              name,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: me ? FontWeight.w800 : FontWeight.w500,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ),
+          if (me)
+            const Icon(Icons.person_rounded,
+                color: AppTheme.primaryGreen, size: 22),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBalanceCard() {
     final balance = _balanceData!['balance'] ?? 0;
     final gamesCredit = _balanceData!['gamesCredit'] ?? 0;
-    
-    bool isCredit = balance > 0;
-    bool isDebt = balance < 0;
-    
-    Color cardColor = isCredit ? Colors.green[50]! : (isDebt ? Colors.red[50]! : Colors.grey[100]!);
-    Color textColor = isCredit ? Colors.green[800]! : (isDebt ? Colors.red[800]! : Colors.grey[800]!);
-    IconData icon = isCredit ? Icons.account_balance_wallet : (isDebt ? Icons.warning_amber : Icons.balance);
-    
-    String balanceText = _isHebrew
-        ? (isCredit ? 'זכות' : (isDebt ? 'חוב' : 'מאזן'))
-        : (isCredit ? 'Credit' : (isDebt ? 'Debt' : 'Balance'));
-    
-    String gamesText = _isHebrew
-        ? '${gamesCredit.abs()} משחקים'
-        : '${gamesCredit.abs()} games';
-    
-    return Card(
-      elevation: 4,
-      color: cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: textColor, size: 32),
-            SizedBox(width: 16),
-            Column(
+
+    final bool isCredit = balance > 0;
+    final bool isDebt = balance < 0;
+
+    final Color tint = isCredit
+        ? AppTheme.mintTint
+        : (isDebt ? const Color(0xFFFDE8E8) : AppTheme.surfaceMuted);
+    final Color textColor = isCredit
+        ? AppTheme.primaryGreen
+        : (isDebt ? AppTheme.danger : AppTheme.textSecondary);
+    final IconData icon = isCredit
+        ? Icons.account_balance_wallet_rounded
+        : (isDebt ? Icons.warning_amber_rounded : Icons.balance_rounded);
+    final String balanceText =
+        isCredit ? (_isHebrew ? 'זכות' : 'Credit') : (isDebt ? (_isHebrew ? 'חוב' : 'Debt') : (_isHebrew ? 'מאזן' : 'Balance'));
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppTheme.cardDecoration(),
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
+            child: Icon(icon, color: textColor, size: 28),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '$balanceText: ${balance.abs()} ₪',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
+                  balanceText,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: AppTheme.textSecondary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                SizedBox(height: 4),
                 Text(
-                  gamesText,
+                  '${balance.abs()} ₪',
                   style: TextStyle(
-                    fontSize: 14,
-                    color: textColor.withOpacity(0.8),
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    color: textColor,
+                    height: 1.15,
                   ),
                 ),
                 if (_balanceCached)
                   Padding(
-                    padding: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                      'Offline data',
-                      style: TextStyle(fontSize: 11, color: Colors.orange[700]),
+                      (_isHebrew ? 'נתונים לא מעודכנים (ללא חיבור)' : 'Offline data'),
+                      style: TextStyle(fontSize: 13, color: AppTheme.warning),
                     ),
                   ),
               ],
             ),
-          ],
-        ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceMuted,
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+            ),
+            child: Text(
+              (_isHebrew ? '${gamesCredit.abs()} משחקים' : '${gamesCredit.abs()} games'),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -469,35 +631,51 @@ class EnlistButton extends StatelessWidget {
   final VoidCallback onPressed;
   final String buttonText;
   final String imagePath;
+  final bool done;
 
-  EnlistButton({required this.onPressed, required this.buttonText,required this.imagePath,});
+  EnlistButton({
+    required this.onPressed,
+    required this.buttonText,
+    required this.imagePath,
+    this.done = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return ElevatedButton.icon(
-      onPressed: onPressed,
-      icon: CircleAvatar(
-        radius: 20,
-        backgroundImage: AssetImage(imagePath),
-        backgroundColor: Colors.transparent,
-      ),
-      label: Text(
-        buttonText,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.bold,
-
+    return SizedBox(
+      height: 64,
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: done ? AppTheme.mintTint : AppTheme.primaryGreen,
+          foregroundColor: done ? AppTheme.primaryGreen : Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          ),
         ),
-      ),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.green[100],
-        foregroundColor: Colors.green,
-        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(30),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircleAvatar(
+              radius: 22,
+              backgroundImage: AssetImage(imagePath),
+              backgroundColor: Colors.transparent,
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                buttonText,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
         ),
-        elevation: 5,
       ),
     );
   }

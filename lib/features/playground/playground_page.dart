@@ -3,10 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../../config/legend_config.dart';
 import '../../managers/asset_manager.dart';
-import '../../widgets/icon_button_with_label.dart';
 import '../../models/player.dart'; // Adjust the path according to your project structure.
-import '../../pages/legend_page.dart'; // Assuming you have a Legend widget similar to WelcomePage
-import 'package:responsive_builder/responsive_builder.dart';
+import '../../config/theme.dart';
 import '../../utils/calc.dart';
 import '../../pages/moshe_team_calculator.dart';
 import '../../services/rankings_service.dart';
@@ -47,7 +45,8 @@ class _PlayGroundState extends State<PlayGround> {
   // Language flag
   bool _isHebrew = false;
 
-  String _teamImagePath = 'assets/images/basketball.png';
+  // ignore: unused_field
+  String _teamImagePath ='assets/images/basketball.png';
   @override
   void initState() {
     super.initState();
@@ -589,27 +588,405 @@ class _PlayGroundState extends State<PlayGround> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    // Localized text strings
-    String selectedPlayersText =
-    _isHebrew ? 'שחקנים שנבחרו: ' : 'Selected Players: ';
-    String noPlayersText =
-    _isHebrew ? 'אין שחקנים זמינים.' : 'No players available.';
-    String clearText = _isHebrew ? 'נקה' : 'Clear';
-    String enlistedText = _isHebrew ? 'נרשמים' : 'Enlisted';
-    String parameterText = _isHebrew ? 'לפי עמדה' : 'By Position';
-    String totalText = _isHebrew ? 'לפי ממוצע' : 'By Avg';
-    String mosheText = _isHebrew ? 'משה' : 'Moshe';
-    String noTeamsText = _isHebrew ? 'לא נוצרו קבוצות.' : 'No teams created.';
-    String selectPlayersText = _isHebrew
+  // UI only: null = follow the default (open while there are no teams yet).
+  bool? _playersExpandedOverride;
+  bool _legendExpanded = false;
+
+  Map<String, double> _teamAverages(List<Player> team) {
+    final Map<String, double> averages = {
+      'param1': 0.0,
+      'param2': 0.0,
+      'param3': 0.0,
+      'param4': 0.0,
+      'param5': 0.0,
+      'param6': 0.0,
+    };
+    for (var player in team) {
+      averages['param1'] = averages['param1']! + player.param1;
+      averages['param2'] = averages['param2']! + player.param2;
+      averages['param3'] = averages['param3']! + player.param3;
+      averages['param4'] = averages['param4']! + player.param4;
+      averages['param5'] = averages['param5']! + player.param5;
+      averages['param6'] = averages['param6']! + player.param6;
+    }
+    averages.updateAll((key, value) => value / team.length);
+    return averages;
+  }
+
+  // Header card: selected count out of total + Enlisted / Clear actions.
+  Widget _buildSummaryCard() {
+    final String selectedPlayersText =
+        _isHebrew ? 'שחקנים שנבחרו' : 'Selected Players';
+    final String ofText = _isHebrew ? 'מתוך' : 'of';
+    final String clearText = _isHebrew ? 'נקה' : 'Clear';
+    final String enlistedText = _isHebrew ? 'נרשמים' : 'Enlisted';
+
+    return Container(
+      decoration: AppTheme.cardDecoration(),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      selectedPlayersText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    Text.rich(
+                      TextSpan(
+                        text: '${_selectedPlayers.length} ',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                          color: AppTheme.textPrimary,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '$ofText ${_players.length}',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _PlayGroundPillButton(
+                label: enlistedText,
+                filled: true,
+                onPressed: _selectAllEnlistedPlayers,
+              ),
+              const SizedBox(width: 8),
+              _PlayGroundPillButton(
+                label: clearText,
+                filled: false,
+                onPressed: _clearSelection,
+              ),
+            ],
+          ),
+          if (_isDoron) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.group, color: AppTheme.primaryGreen, size: 24),
+                Switch(
+                  value: _useUserRankings,
+                  onChanged: _toggleRankings,
+                ),
+                const Icon(Icons.person, color: AppTheme.primaryGreen, size: 24),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // Horizontally scrollable pills, one per distribution mode.
+  Widget _buildModeChips() {
+    final String parameterText = _isHebrew ? 'לפי עמדה' : 'By Position';
+    final String totalText = _isHebrew ? 'לפי ממוצע' : 'By Avg';
+    final String mosheText = _isHebrew ? 'משה' : 'Moshe';
+    final String smartText = _isHebrew ? 'איזון חכם' : 'Smart Balance';
+
+    final String parameterMethod =
+        _isHebrew ? 'חלוקה מבוססת פרמטרים' : 'Attribute-based Distribution';
+    final String totalMethod =
+        _isHebrew ? 'חלוקת דירוג כולל' : 'Total Average Ranking Distribution';
+    final String smartMethod = _isHebrew ? 'איזון חכם' : 'Smart Balance';
+    final String mosheMethod = _isHebrew ? 'משה' : 'Moshe';
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _PlayGroundModeChip(
+            label: smartText,
+            selected: _selectedMethod == smartMethod,
+            onPressed: _createSmartBalancedTeams,
+          ),
+          const SizedBox(width: 8),
+          _PlayGroundModeChip(
+            label: totalText,
+            selected: _selectedMethod == totalMethod,
+            onPressed: () => _createBalancedTeams(isAttributeBased: false),
+          ),
+          const SizedBox(width: 8),
+          _PlayGroundModeChip(
+            label: parameterText,
+            selected: _selectedMethod == parameterMethod,
+            onPressed: () => _createBalancedTeams(isAttributeBased: true),
+          ),
+          const SizedBox(width: 8),
+          _PlayGroundModeChip(
+            label: mosheText,
+            selected: _selectedMethod == mosheMethod,
+            onPressed: _createMosheTeams,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Collapsible card header (used for the player list and the legend).
+  Widget _buildSectionHeader({
+    required String title,
+    required bool expanded,
+    required VoidCallback onTap,
+    Widget? trailing,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              if (trailing != null) ...[
+                trailing,
+                const SizedBox(width: 8),
+              ],
+              Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                size: 28,
+                color: AppTheme.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayersSection(List<Player> sortedPlayers, bool expanded) {
+    final String title = _isHebrew ? 'בחירת שחקנים' : 'Select Players';
+    final String noPlayersText =
+        _isHebrew ? 'אין שחקנים זמינים.' : 'No players available.';
+
+    return Container(
+      decoration: AppTheme.cardDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSectionHeader(
+            title: title,
+            expanded: expanded,
+            onTap: () => setState(() {
+              _playersExpandedOverride = !expanded;
+            }),
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppTheme.mintTint,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '${_selectedPlayers.length}/${_players.length}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.primaryDark,
+                ),
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: sortedPlayers.isNotEmpty
+                  ? Column(
+                      children: sortedPlayers.map((player) {
+                        return PlayGroundPlayerListTile(
+                          player: player,
+                          isSelected: _selectedPlayers.contains(player),
+                          onTap: () => _togglePlayerSelection(player),
+                          onEdit: LocalGuests.isGuest(player.username)
+                              ? () => _renameGuest(player)
+                              : null,
+                        );
+                      }).toList(),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          noPlayersText,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTeamsSection() {
+    final String noTeamsText =
+        _isHebrew ? 'לא נוצרו קבוצות.' : 'No teams created.';
+    final String selectPlayersText = _isHebrew
         ? 'בחר שחקנים וצור קבוצות מאוזנות.'
         : 'Select players and create balanced teams.';
 
+    if (_teams.isEmpty) {
+      return Container(
+        decoration: AppTheme.cardDecoration(),
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            const Icon(Icons.groups_outlined,
+                size: 32, color: AppTheme.primaryGreen),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _selectedMethod.isNotEmpty ? noTeamsText : selectPlayersText,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_selectedMethod.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              '${_isHebrew ? 'שיטה' : 'Method'}: $_selectedMethod',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+        for (int teamIndex = 0; teamIndex < _teams.length; teamIndex++)
+          Builder(builder: (context) {
+            final List<Player> team = _teams[teamIndex];
+            final Map<String, double> averages = _teamAverages(team);
+            final double totalAverages =
+                averages.values.reduce((a, b) => a + b);
+            final String teamName = _isHebrew
+                ? 'קבוצה ${teamIndex + 1}'
+                : 'Team ${teamIndex + 1}';
+            return PlayGroundTeamCard(
+              teamIndex: teamIndex,
+              teamName: teamName,
+              players: team.map((p) => p.username).toList(),
+              playerAverages:
+                  team.map((p) => computeTotalRanking(p) / 6).toList(),
+              averages: averages,
+              totalAverages: totalAverages,
+              teamType: _teamType,
+            );
+          }),
+      ],
+    );
+  }
+
+  // Compact, collapsible legend.
+  Widget _buildLegendSection() {
+    final legend = getLegendDefinitions(_teamType);
+    final String title = _isHebrew ? 'מקרא' : 'Legend';
+
+    return Container(
+      decoration: AppTheme.cardDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSectionHeader(
+            title: title,
+            expanded: _legendExpanded,
+            onTap: () => setState(() {
+              _legendExpanded = !_legendExpanded;
+            }),
+          ),
+          if (_legendExpanded) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 10,
+                children: legend.values.map((item) {
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(item['icon'] as IconData,
+                          color: AppTheme.primaryGreen, size: 20),
+                      const SizedBox(width: 6),
+                      Text(
+                        (_isHebrew ? item['label_he'] : item['label_en'])
+                            .toString()
+                            .trim(),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // Sorting players: selected players first, then not selected, both alphabetically.
     List<Player> sortedPlayers = List.from(_players);
     sortedPlayers.sort((a, b) {
-      bool aSelected = _selectedPlayers.contains(a) ;
+      bool aSelected = _selectedPlayers.contains(a);
       bool bSelected = _selectedPlayers.contains(b);
       if (aSelected && !bSelected) {
         return -1;
@@ -620,365 +997,381 @@ class _PlayGroundState extends State<PlayGround> {
       }
     });
 
+    final bool playersExpanded = _playersExpandedOverride ?? _teams.isEmpty;
+
     return Directionality(
       textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        body: Container(
-          decoration: BoxDecoration(
-            image: DecorationImage(
-              image: AssetImage('assets/images/reka.webp'),
-              fit: BoxFit.cover,
-              colorFilter: ColorFilter.mode(
-                Colors.white.withOpacity(0.2),
-                BlendMode.dstATop,
-              ),
-            ),
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(12.0),
-            child: Column(
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AppTheme.background(),
+            ListView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
               children: [
-                Expanded(
-                  child: ResponsiveBuilder(
-                    builder: (context, sizingInformation) {
-                      int playerFlex;
-                      int teamFlex;
-                      if (sizingInformation.deviceScreenType == DeviceScreenType.mobile) {
-                        playerFlex = 4;
-                        teamFlex = 6;
-                      } else if (sizingInformation.deviceScreenType == DeviceScreenType.tablet) {
-                        playerFlex = 3;
-                        teamFlex = 7;
-                      } else {
-                        playerFlex = 3;
-                        teamFlex = 7;
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Left Column: Player Selection
-                          Expanded(
-                            flex: playerFlex,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(height: 10),
-                                Text(
-                                  '$selectedPlayersText${_selectedPlayers.length}',
-                                  style: TextStyle(
-                                    color: Colors.green[800],
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                Row(
-                                  children: [
-                                    IconButtonWithLabel(
-                                      icon: Icons.refresh,
-                                      label: clearText,
-                                      onPressed: _clearSelection,
-                                    ),
-                                    SizedBox(width: 16),
-                                    IconButtonWithLabel(
-                                      icon: Icons.confirmation_number_outlined,
-                                      label: enlistedText,
-                                      onPressed: _selectAllEnlistedPlayers,
-                                    ),
-                                  ],
-                                ),
-                                SizedBox(height: 12),
-                                Expanded(
-                                  child: sortedPlayers.isNotEmpty
-                                      ? ListView.builder(
-                                    itemCount: sortedPlayers.length,
-                                    itemBuilder: (context, index) {
-                                      Player player = sortedPlayers[index];
-                                      bool isSelected = _selectedPlayers.contains(player);
-                                      return PlayGroundPlayerListTile(
-                                        player: player,
-                                        isSelected: isSelected,
-                                        onTap: () => _togglePlayerSelection(player),
-                                        onEdit: LocalGuests.isGuest(player.username)
-                                            ? () => _renameGuest(player)
-                                            : null,
-                                      );
-                                    },
-                                  )
-                                      : Center(
-                                    child: Text(
-                                      noPlayersText,
-                                      style: TextStyle(
-                                        color: Colors.green[700],
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          SizedBox(width: 12),
-                          // Right Column: Teams Display
-                          Expanded(
-                            flex: teamFlex,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.start,
-                                  children: [
-                                    PlayGroundTeamMethodButton(
-                                      label: parameterText,
-                                      imagePath: _teamImagePath,
-                                      onPressed: () => _createBalancedTeams(isAttributeBased: true),
-                                    ),
-                                    SizedBox(width: 16),
-                                    PlayGroundTeamMethodButton(
-                                      label: totalText,
-                                      imagePath: _teamImagePath,
-                                      onPressed: () => _createBalancedTeams(isAttributeBased: false),
-                                    ),
-                                    SizedBox(width: 16),
-                                    PlayGroundTeamMethodButton(
-                                      label: _isHebrew ? 'איזון חכם' : 'Smart Balance',
-                                      imagePath: _teamImagePath,
-                                      onPressed: _createSmartBalancedTeams,
-                                    ),
-                                    SizedBox(width: 16),
-                                    PlayGroundTeamMethodButton(
-                                      label: mosheText,
-                                      imagePath: _teamImagePath,
-                                      onPressed: _createMosheTeams,
-                                    ),
-                                    if (_isDoron) ...[
-                                      SizedBox(width: 5),
-                                      Icon(
-                                        Icons.group,
-                                        color: Colors.green[800],
-                                        size: 20,
-                                      ),
-                                      Transform.scale(
-                                        scale: 0.7,
-                                        child: Switch(
-                                          value: _useUserRankings,
-                                          onChanged: _toggleRankings,
-                                          activeColor: Colors.green,
-                                          inactiveThumbColor: Colors.grey,
-                                          inactiveTrackColor: Colors.grey[300],
-                                        ),
-                                      ),
-                                      Icon(
-                                        Icons.person,
-                                        color: Colors.green[800],
-                                        size: 20,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                SizedBox(height: 12),
-                                Expanded(
-                                  child: _teams.isNotEmpty
-                                      ? ListView.builder(
-                                    itemCount: _teams.length,
-                                    itemBuilder: (context, teamIndex) {
-                                      List<Player> team = _teams[teamIndex];
-                                      Map<String, double> averages = {
-                                        'param1': 0.0,
-                                        'param2': 0.0,
-                                        'param3': 0.0,
-                                        'param4': 0.0,
-                                        'param5': 0.0,
-                                        'param6': 0.0,
-                                      };
-                                      for (var player in team) {
-                                        averages['param1'] = averages['param1']! + player.param1;
-                                        averages['param2'] = averages['param2']! + player.param2;
-                                        averages['param3'] = averages['param3']! + player.param3;
-                                        averages['param4'] = averages['param4']! + player.param4;
-                                        averages['param5'] = averages['param5']! + player.param5;
-                                        averages['param6'] = averages['param6']! + player.param6;
-                                      }
-                                      averages.updateAll((key, value) => value / team.length);
-                                      double totalAverages = averages.values.reduce((a, b) => a + b);
-                                      String teamName = _isHebrew
-                                          ? 'קבוצה ${teamIndex + 1}'
-                                          : 'Team ${teamIndex + 1}';
-                                      return PlayGroundTeamCard(
-                                        teamName: teamName,
-                                        players: team.map((p) => p.username).toList(),
-                                        averages: averages,
-                                        totalAverages: totalAverages,
-                                        teamType: _teamType,
-                                      );
-                                    },
-                                  )
-                                      : Center(
-                                    child: Text(
-                                      _selectedMethod.isNotEmpty ? noTeamsText : selectPlayersText,
-                                      style: TextStyle(
-                                        color: Colors.green[700],
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                SizedBox(height: 12),
-                Legend(),
+                _buildSummaryCard(),
+                const SizedBox(height: 12),
+                _buildModeChips(),
+                const SizedBox(height: 12),
+                _buildPlayersSection(sortedPlayers, playersExpanded),
+                const SizedBox(height: 12),
+                _buildTeamsSection(),
+                const SizedBox(height: 12),
+                _buildLegendSection(),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-// Custom PlayGroundActionButton Widget
-class PlayGroundActionButton extends StatelessWidget {
+// Pill-shaped action button (Enlisted / Clear) used in the summary card.
+class _PlayGroundPillButton extends StatelessWidget {
   final String label;
+  final bool filled;
   final VoidCallback onPressed;
-  final IconData icon;
 
-  PlayGroundActionButton({
+  const _PlayGroundPillButton({
     required this.label,
+    required this.filled,
     required this.onPressed,
-    required this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
-    return ElevatedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-        ),
+    return Material(
+      color: filled ? AppTheme.mintTint : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: filled
+            ? BorderSide.none
+            : const BorderSide(color: AppTheme.outlineSoft),
       ),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.green[200],
-        foregroundColor: Colors.green[700],
-        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
         ),
-        elevation: 3,
+        child: Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: filled ? FontWeight.w700 : FontWeight.w600,
+              color: filled ? AppTheme.primaryDark : AppTheme.textSecondary,
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-// Custom PlayGroundPlayerListTile Widget
+// Distribution mode pill; the active mode is filled green.
+class _PlayGroundModeChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  const _PlayGroundModeChip({
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? AppTheme.primaryGreen : Colors.white,
+      shape: StadiumBorder(
+        side: selected
+            ? BorderSide.none
+            : const BorderSide(color: AppTheme.outlineSoft),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: const StadiumBorder(),
+        child: Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+              color: selected ? Colors.white : AppTheme.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Full-width selectable player row (>= 52px) with a clear checked state.
 class PlayGroundPlayerListTile extends StatelessWidget {
   final Player player;
   final bool isSelected;
   final VoidCallback onTap;
   final VoidCallback? onEdit; // Only set for the local guests.
 
-  PlayGroundPlayerListTile({
+  const PlayGroundPlayerListTile({
+    Key? key,
     required this.player,
     required this.isSelected,
     required this.onTap,
     this.onEdit,
-  });
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: isSelected ? Colors.green[100] : Colors.white,
-      elevation: 2,
-      margin: EdgeInsets.symmetric(vertical: 4),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: ListTile(
-        contentPadding: EdgeInsets.only(left: 4.0),
-        horizontalTitleGap: 8.0,
-        minLeadingWidth: 0,
-        visualDensity: VisualDensity.compact,
-        dense: true,
-        leading: Icon(
-          isSelected ? Icons.check_circle : Icons.person,
-          color: isSelected ? Colors.green[700] : Colors.grey[400],
-        ),
-        title: Text(
-          player.username,
-          style: TextStyle(
-            color: Colors.green[800],
-            fontWeight: FontWeight.w500,
-            fontSize: 14,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
+        color: isSelected ? AppTheme.mintTint : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          side: BorderSide(
+            color: isSelected ? AppTheme.primaryGreen : AppTheme.outlineSoft,
+            width: isSelected ? 1.8 : 1,
           ),
         ),
-        trailing: onEdit == null
-            ? null
-            : IconButton(
-                icon: Icon(Icons.edit, size: 16, color: Colors.grey[600]),
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: onEdit,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 14, end: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    isSelected
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    size: 26,
+                    color: isSelected
+                        ? AppTheme.primaryGreen
+                        : const Color(0xFF9AA8A0),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      player.username,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: isSelected
+                            ? AppTheme.primaryDark
+                            : AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (onEdit != null)
+                    IconButton(
+                      icon: const Icon(Icons.edit,
+                          size: 22, color: AppTheme.textSecondary),
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 48),
+                      onPressed: onEdit,
+                    )
+                  else
+                    const SizedBox(width: 8),
+                ],
               ),
-        onTap: onTap,
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-// Custom PlayGroundTeamMethodButton Widget
-class PlayGroundTeamMethodButton extends StatelessWidget {
-  final String label;
-  final String imagePath;
-  final VoidCallback onPressed;
+class _PlayGroundTeamPalette {
+  final Color color;
+  final Color tint;
+  final Color ink;
+  const _PlayGroundTeamPalette(this.color, this.tint, this.ink);
+}
 
-  PlayGroundTeamMethodButton({
-    required this.label,
-    required this.imagePath,
-    required this.onPressed,
-  });
+const List<_PlayGroundTeamPalette> _kTeamPalettes = [
+  _PlayGroundTeamPalette(Color(0xFF2E7D32), Color(0xFFE8F5E9), Color(0xFF1B5E20)),
+  _PlayGroundTeamPalette(Color(0xFFC26A00), Color(0xFFFFF3E0), Color(0xFF7A4300)),
+  _PlayGroundTeamPalette(Color(0xFF2B5C9E), Color(0xFFE6EEF8), Color(0xFF1E4272)),
+];
+
+// Team card: colored header strip with the team average, 2-column player grid.
+class PlayGroundTeamCard extends StatelessWidget {
+  final int teamIndex;
+  final String teamName;
+  final List<String> players;
+  final List<double> playerAverages;
+  final Map<String, double> averages;
+  final double totalAverages;
+  final String teamType;
+
+  const PlayGroundTeamCard({
+    Key? key,
+    this.teamIndex = 0,
+    required this.teamName,
+    required this.players,
+    this.playerAverages = const [],
+    required this.averages,
+    required this.totalAverages,
+    this.teamType = 'bb',
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onPressed,
+    final bool isHebrew = Directionality.of(context) == TextDirection.rtl;
+    final legend = getLegendDefinitions(teamType);
+    final palette = _kTeamPalettes[teamIndex % _kTeamPalettes.length];
+    final String avgLabel = isHebrew ? 'ממוצע' : 'Avg';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: AppTheme.cardDecoration(),
+      clipBehavior: Clip.antiAlias,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.asset(
-              imagePath,
-              width: 40,
-              height: 40,
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) {
-                return Container(
-                  width: 40,
-                  height: 40,
-                  color: Colors.grey[300],
-                  child: Icon(
-                    Icons.image_not_supported,
-                    color: Colors.grey[700],
+          // Header strip
+          Container(
+            color: palette.tint,
+            constraints: const BoxConstraints(minHeight: 52),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: palette.color,
+                    borderRadius: BorderRadius.circular(6),
                   ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    teamName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: palette.ink,
+                    ),
+                  ),
+                ),
+                Text(
+                  avgLabel,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  (totalAverages / 6).toStringAsFixed(1),
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: palette.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Players: 2-column grid
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final double cellWidth =
+                    (constraints.maxWidth / 2).floorToDouble();
+                return Wrap(
+                  children: [
+                    for (int i = 0; i < players.length; i++)
+                      SizedBox(
+                        width: cellWidth,
+                        height: 44,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  players[i],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (i < playerAverages.length)
+                                Text(
+                                  playerAverages[i].toStringAsFixed(1),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
           ),
-          SizedBox(height: 8),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.green[800],
-              fontSize: 12,
+          // Per-parameter team averages (icons explained in the legend)
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            height: 1,
+            color: AppTheme.outlineSoft,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                for (final key in const [
+                  'param1',
+                  'param2',
+                  'param3',
+                  'param4',
+                  'param5',
+                  'param6',
+                ])
+                  PlayGroundParameterRow(
+                    icon: legend[key]!['icon'] as IconData,
+                    tooltip: legend[key]![isHebrew ? 'label_he' : 'label_en']
+                        .toString(),
+                    value: (averages[key] ?? 0).toStringAsFixed(2),
+                  ),
+              ],
             ),
-            textAlign: TextAlign.center,
           ),
         ],
       ),
@@ -986,221 +1379,36 @@ class PlayGroundTeamMethodButton extends StatelessWidget {
   }
 }
 
-// Custom PlayGroundTeamCard Widget
-// Updated PlayGroundTeamCard Widget with teamType parameter
-class PlayGroundTeamCard extends StatelessWidget {
-  final String teamName;
-  final List<String> players;
-  final Map<String, double> averages;
-  final double totalAverages;
-  // הפרמטר החדש: סוג הקבוצה
-  final String teamType;
-
-  PlayGroundTeamCard({
-    required this.teamName,
-    required this.players,
-    required this.averages,
-    required this.totalAverages,
-    this.teamType = 'bb', // אם אין הגדרה, ברירת מחדל 'fb'
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    // קריאה להגדרות לפי סוג הקבוצה
-    final legend = getLegendDefinitions(teamType);
-
-    // בניית רשימת הפרמטרים עם האייקונים והטקסטים המתאימים
-    final parameters = [
-      {
-        'icon': legend['param1']!['icon'],
-        'label': legend['param1']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param1']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['param2']!['icon'],
-        'label': legend['param2']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param2']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['param3']!['icon'],
-        'label': legend['param3']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param3']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['param4']!['icon'],
-        'label': legend['param4']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param4']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['param5']!['icon'],
-        'label': legend['param5']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param5']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['param6']!['icon'],
-        'label': legend['param6']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': averages['param6']!.toStringAsFixed(2)
-      },
-      {
-        'icon': legend['teamAverage']!['icon'],
-        'label': legend['teamAverage']![_isHebrew(context) ? 'label_he' : 'label_en'],
-        'value': (totalAverages / 6).toStringAsFixed(2)
-      },
-    ];
-
-    return Card(
-      color: Colors.green[50],
-      elevation: 3,
-      margin: EdgeInsets.symmetric(vertical: 6),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // עמודה שמאלית: שם הקבוצה ושמות השחקנים
-            Flexible(
-              flex: 7,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    teamName,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green[800],
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  SizedBox(height: 8),
-                  ...players.map((player) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2.0),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.person,
-                          color: Colors.green[600],
-                          size: 14,
-                        ),
-                        SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            player,
-                            style: TextStyle(
-                              color: Colors.green[700],
-                              fontSize: 12,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                            softWrap: true,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )),
-                ],
-              ),
-            ),
-            SizedBox(width: 12),
-            // עמודה ימנית: הציונים עם האייקונים והטקסטים
-            Flexible(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ...parameters.asMap().entries.map((entry) {
-                    var param = entry.value;
-                    if (param['label'] == legend['teamAverage']![_isHebrew(context) ? 'label_he' : 'label_en']) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Flexible(
-                                child: LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final width = constraints.maxWidth > 50 ? 50.0 : constraints.maxWidth;
-                                    return Container(
-                                      width: width,
-                                      height: 1,
-                                      color: Colors.green[700],
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          PlayGroundParameterRow(
-                            icon: param['icon'] as IconData,
-                            tooltip: param['label'] as String,
-                            value: param['value'] as String,
-                            isTotal: true,
-                          ),
-                        ],
-                      );
-                    } else {
-                      return PlayGroundParameterRow(
-                        icon: param['icon'] as IconData,
-                        tooltip: param['label'] as String,
-                        value: param['value'] as String,
-                      );
-                    }
-                  }).toList(),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
-  }
-
-  // מתודה עזר לזיהוי אם הטקסט הוא בעברית
-  bool _isHebrew(BuildContext context) {
-    return Directionality.of(context) == TextDirection.rtl;
-  }
-}
-
-// Custom PlayGroundParameterRow Widget with Icon and Value
+// Compact icon + value chip for a team parameter average.
 class PlayGroundParameterRow extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final String value;
   final bool isTotal;
 
-  PlayGroundParameterRow({
+  const PlayGroundParameterRow({
+    Key? key,
     required this.icon,
     required this.tooltip,
     required this.value,
     this.isTotal = false,
-  });
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            color: Colors.green[700],
-            size: 16,
-          ),
-          SizedBox(width: 4),
-          Expanded(
-            child: Text(
-              '$value',
-              style: TextStyle(
-                color: Colors.green[700],
-                fontWeight: isTotal ? FontWeight.bold : FontWeight.normal,
-                fontSize: 12,
-              ),
-              overflow: TextOverflow.ellipsis,
+          Icon(icon, color: AppTheme.primaryGreen, size: 20),
+          const SizedBox(width: 4),
+          Text(
+            value,
+            style: TextStyle(
+              color: AppTheme.textSecondary,
+              fontWeight: isTotal ? FontWeight.w800 : FontWeight.w600,
+              fontSize: 15,
             ),
           ),
         ],

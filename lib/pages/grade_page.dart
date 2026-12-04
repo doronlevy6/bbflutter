@@ -8,6 +8,7 @@ import '../services/pending_changes.dart';
 import '../services/sync_hooks.dart';
 import '../config/legend_config.dart';
 import '../managers/asset_manager.dart';
+import '../config/theme.dart';
 
 import 'dart:async';
 import 'package:flutter/services.dart';
@@ -83,10 +84,16 @@ class _GradePageState extends State<GradePage> {
   bool _isHebrew = false;
 
   String _teamImagePath = 'assets/images/basketball.png';
+
+  // UI only: table (dense, fast entry) or cards (roomy). Remembered per device.
+  static const String _viewModePref = 'grade_view_table_v1';
+  bool _tableView = true;
+
   @override
   void initState() {
     super.initState();
     _loadLanguage();
+    _loadViewMode();
     fetchInitialData();
     _loadTeamImage();
   }
@@ -104,6 +111,41 @@ class _GradePageState extends State<GradePage> {
     if (event is RawKeyDownEvent) {
       if (_selectedGradeButtonUsername == null ||
           _selectedGradeButtonField == null) return;
+
+      // Keyboard navigation between cells (UI only).
+      final key = event.logicalKey;
+      final nextKey =
+          _isHebrew ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight;
+      final prevKey =
+          _isHebrew ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft;
+      if (key == LogicalKeyboardKey.tab) {
+        _inputTimer?.cancel();
+        _moveSelection(event.isShiftPressed ? -1 : 1, 0);
+        return;
+      } else if (key == nextKey) {
+        _inputTimer?.cancel();
+        _moveSelection(1, 0);
+        return;
+      } else if (key == prevKey) {
+        _inputTimer?.cancel();
+        _moveSelection(-1, 0);
+        return;
+      } else if (key == LogicalKeyboardKey.arrowDown) {
+        _inputTimer?.cancel();
+        _moveSelection(0, 1);
+        return;
+      } else if (key == LogicalKeyboardKey.arrowUp) {
+        _inputTimer?.cancel();
+        _moveSelection(0, -1);
+        return;
+      } else if (key == LogicalKeyboardKey.escape) {
+        _inputTimer?.cancel();
+        setState(() {
+          _selectedGradeButtonUsername = null;
+          _selectedGradeButtonField = null;
+        });
+        return;
+      }
 
       int? digit;
       if (event.logicalKey == LogicalKeyboardKey.digit0 ||
@@ -765,183 +807,154 @@ class _GradePageState extends State<GradePage> {
     });
   }
 
-  Widget buildGradeButton(String username, String field, bool isRowSelected) {
-    Map<String, dynamic> player = grading.firstWhere(
-      (p) => p['username'] == username,
-      orElse: () => {
-        'username': 'Unknown',
-        'param1': 0,
-        'param2': 0,
-        'param3': 0,
-        'param4': 0,
-        'param5': 0,
-        'param6': 0,
-      },
-    );
+  // ---------------------------------------------------------------------------
+  // UI helpers (no business logic below: grades change through the same rules
+  // as before, and saving still goes through submitGrading()).
+  // ---------------------------------------------------------------------------
 
-    if (player['username'] == 'Unknown') {
-      return SizedBox();
+  Future<void> _loadViewMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final table = prefs.getBool(_viewModePref);
+    if (table != null && mounted) setState(() => _tableView = table);
+  }
+
+  Future<void> _setViewMode(bool table) async {
+    setState(() => _tableView = table);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_viewModePref, table);
+  }
+
+  int _indexOfPlayer(String username) =>
+      grading.indexWhere((p) => p['username'] == username);
+
+  // Same rule as the old +/- buttons: an empty grade starts at 5.
+  void _incrementGrade(String username, String field) {
+    setState(() {
+      int index = _indexOfPlayer(username);
+      if (index != -1) {
+        if (grading[index][field] == null || grading[index][field] == 0) {
+          grading[index][field] = 5;
+        } else if (grading[index][field] < 10) {
+          grading[index][field]++;
+        }
+        _updatePlayerAverage(grading[index]);
+      }
+    });
+  }
+
+  void _decrementGrade(String username, String field) {
+    setState(() {
+      int index = _indexOfPlayer(username);
+      if (index != -1) {
+        if (grading[index][field] == null || grading[index][field] == 0) {
+          grading[index][field] = 5;
+        } else if (grading[index][field] > 1) {
+          grading[index][field]--;
+        }
+        _updatePlayerAverage(grading[index]);
+      }
+    });
+  }
+
+  void _selectCell(String username, String field) {
+    _inputTimer?.cancel();
+    _focusNode.requestFocus();
+    setState(() {
+      _selectedGradeButtonUsername = username;
+      _selectedGradeButtonField = field;
+      _frozenPlayerUsername = username;
+    });
+  }
+
+  // Tap on a number in the quick-pick strip: set it and go to the next cell,
+  // exactly like typing that number on the keyboard.
+  void _pickGrade(int grade) {
+    if (_selectedGradeButtonUsername == null ||
+        _selectedGradeButtonField == null) return;
+    _inputTimer?.cancel();
+    _setGradeOnly(grade);
+    _moveToNextField();
+  }
+
+  void _moveSelection(int dField, int dPlayer) {
+    if (_selectedGradeButtonUsername == null ||
+        _selectedGradeButtonField == null ||
+        grading.isEmpty) return;
+    int p = _indexOfPlayer(_selectedGradeButtonUsername!);
+    int f = _gradeFields.indexOf(_selectedGradeButtonField!);
+    if (p < 0 || f < 0) return;
+    f += dField;
+    if (f >= _gradeFields.length) {
+      f = 0;
+      p += 1;
+    } else if (f < 0) {
+      f = _gradeFields.length - 1;
+      p -= 1;
     }
-
-    bool isSelected = _selectedGradeButtonUsername == username &&
-        _selectedGradeButtonField == field;
-    final definitions = getLegendDefinitions(_sport);
-    final iconData = definitions[field]?['icon'];
-
-    return GradeButton(
-      grade: player[field],
-      icon: iconData,
-      isSelected: isSelected,
-      isRowSelected: isRowSelected,
-      imagePath: _teamImagePath,
-      onIncrement: () {
-        setState(() {
-          int index = grading.indexWhere((p) => p['username'] == username);
-          if (index != -1) {
-            if (grading[index][field] == null || grading[index][field] == 0) {
-              grading[index][field] = 5;
-            } else if (grading[index][field] < 10) {
-              grading[index][field]++;
-            }
-            _updatePlayerAverage(grading[index]);
-          }
-        });
-      },
-      onDecrement: () {
-        setState(() {
-          int index = grading.indexWhere((p) => p['username'] == username);
-          if (index != -1) {
-            if (grading[index][field] == null || grading[index][field] == 0) {
-              grading[index][field] = 5;
-            } else if (grading[index][field] > 1) {
-              grading[index][field]--;
-            }
-            _updatePlayerAverage(grading[index]);
-          }
-        });
-      },
-      onTap: (link) {
-        // Request focus for keyboard input
-        _focusNode.requestFocus();
-
-        setState(() {
-          _selectedGradeButtonUsername = username;
-          _selectedGradeButtonField = field;
-          _frozenPlayerUsername = username;
-        });
-        _showFloatingButtons(link, username, field);
-      },
-    );
+    p += dPlayer;
+    if (p < 0 || p >= grading.length) return;
+    setState(() {
+      _selectedGradeButtonUsername = grading[p]['username'];
+      _selectedGradeButtonField = _gradeFields[f];
+      _frozenPlayerUsername = _selectedGradeButtonUsername;
+    });
   }
 
-  Widget buildPlayerRow(Map<String, dynamic> player) {
-    bool isRowSelected = _frozenPlayerUsername == player['username'];
-    return GestureDetector(
-      onTap: () {
-        _selectPlayer(player['username']);
-      },
-      child: Container(
-        padding: EdgeInsets.symmetric(vertical: 4.0, horizontal: 8.0),
-        child: Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: Card(
-                elevation: 1,
-                margin: EdgeInsets.symmetric(vertical: 1),
-                color: Colors.white,
-                child: ListTile(
-                  contentPadding: EdgeInsets.only(left: 4.0),
-                  horizontalTitleGap: 4.0,
-                  minLeadingWidth: 0,
-                  visualDensity: VisualDensity.compact,
-                  dense: true,
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: DefaultTextStyle(
-                          style: TextStyle(color: Colors.green),
-                          child: Text('Full username: ${player['username']}'),
-                        ),
-                        duration: Duration(seconds: 2),
-                        backgroundColor: Colors.white,
-                      ),
-                    );
-                  },
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          player['username'],
-                          style: TextStyle(
-                            color: Colors.green[700],
-                            fontSize: 14,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      SizedBox(width: 2),
-                      Text(
-                        player['average'] != null
-                            ? player['average'].toStringAsFixed(1)
-                            : '0.0',
-                        style: TextStyle(
-                            color: Colors.green[700],
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold),
-                      ),
-                      SizedBox(width: 6),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param1', isRowSelected)),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param2', isRowSelected)),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param3', isRowSelected)),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param4', isRowSelected)),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param5', isRowSelected)),
-            Expanded(
-                child: buildGradeButton(
-                    player['username'], 'param6', isRowSelected)),
-          ],
-        ),
-      ),
-    );
+  int get _changedCount =>
+      _allGrading.where((p) {
+        final g = _gradesOf(p);
+        return g.any((v) => v > 0) && _changedSinceSaved(p);
+      }).length;
+
+  bool _fieldChanged(Map<String, dynamic> player, int fieldIndex) {
+    final saved = _savedGrades[player['username']];
+    final now = ((player[_gradeFields[fieldIndex]] as num?) ?? 0).round();
+    if (saved == null) return now > 0;
+    return now != saved[fieldIndex];
   }
 
-  void _showEnglishExplanation() {
+  String _fieldLabel(String field) {
+    final def = getLegendDefinitions(_sport)[field];
+    final dynamic label =
+        def == null ? field : (def[_isHebrew ? 'label_he' : 'label_en'] ?? field);
+    return label.toString().trim();
+  }
+
+  String _fieldShortLabel(String field) {
+    final words = _fieldLabel(field).split(RegExp(r'\s+'));
+    return words.isEmpty ? '' : words.first;
+  }
+
+  String _avgText(Map<String, dynamic> player) {
+    final avg = player['average'];
+    if (avg is num && avg > 0) return avg.toStringAsFixed(1);
+    return '–';
+  }
+
+  void _showLegendSheet() {
     showModalBottomSheet(
       context: context,
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: SingleChildScrollView(
+      builder: (context) => Directionality(
+        textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'The selected player\'s grades will also appear above the table for easy comparison with others: ',
-                      style: TextStyle(fontSize: 16),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ],
+              Text(
+                _isHebrew ? 'מה כל קטגוריה אומרת' : 'What each category means',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
-              // ... (Additional English explanation rows)
+              const SizedBox(height: 6),
+              Text(
+                _isHebrew
+                    ? 'בחר תא והקלד ציון 1-10 במקלדת (1 ואז 0 = 10), או גע במספר. חצים ו-Tab עוברים בין תאים.'
+                    : 'Pick a cell and type 1-10 on the keyboard (1 then 0 = 10), or tap a number. Arrows and Tab move between cells.',
+                style: const TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              Legend(showTeamAverage: false),
             ],
           ),
         ),
@@ -949,164 +962,53 @@ class _GradePageState extends State<GradePage> {
     );
   }
 
-  void _showHebrewExplanation() {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'ציוני השחקן הנבחר יופיעו גם מעל הטבלה להשוואה נוחה עם אחרים: ',
-                        style: TextStyle(fontSize: 16),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ],
-                ),
-                // ... (Additional Hebrew explanation rows)
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  // ---------------------------------------------------------------------------
+  // Shared pieces
+  // ---------------------------------------------------------------------------
 
-  Widget _buildFrozenRowOrInstruction() {
-    if (_frozenPlayerUsername != null) {
-      return buildFrozenPlayerRow();
-    } else {
-      return Container(
-        height: 60,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10),
-          child: Center(
-            child: Text(
-              _isHebrew
-                  ? 'הקש על הציון ודרג (1-10)'
-                  : 'Tap on a grade to adjust it (1-10)',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.green,
-                fontSize: MediaQuery.of(context).size.width < 400 ? 14 : 20,
-              ),
+  Widget _buildViewToggle() {
+    Widget option(bool table, IconData icon, String tip) {
+      final bool active = _tableView == table;
+      return Tooltip(
+        message: tip,
+        child: Material(
+          color: active ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(11),
+            onTap: () => _setViewMode(table),
+            child: SizedBox(
+              width: 44,
+              height: 40,
+              child: Icon(icon,
+                  size: 22,
+                  color: active ? AppTheme.primaryGreen : Colors.white),
             ),
           ),
         ),
       );
     }
-  }
 
-  Widget buildFrozenPlayerRow() {
-    Map<String, dynamic> player = grading.firstWhere(
-      (p) => p['username'] == _frozenPlayerUsername,
-      orElse: () => {},
-    );
-    if (player.isEmpty) {
-      return SizedBox();
-    }
-    return GestureDetector(
-      onTap: () {
-        _selectPlayer(player['username']);
-      },
-      child: Container(
-        child: Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: Card(
-                elevation: 1,
-                margin: EdgeInsets.symmetric(vertical: 1),
-                color: Colors.white,
-                child: ListTile(
-                  contentPadding: EdgeInsets.only(left: 4.0),
-                  horizontalTitleGap: 4.0,
-                  minLeadingWidth: 0,
-                  visualDensity: VisualDensity.compact,
-                  dense: true,
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: DefaultTextStyle(
-                          style: TextStyle(color: Colors.green),
-                          child: Text('Full username: ${player['username']}'),
-                        ),
-                        duration: Duration(seconds: 3),
-                        backgroundColor: Colors.white,
-                      ),
-                    );
-                  },
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          player['username'],
-                          style: TextStyle(
-                            color: Colors.green[700],
-                            fontSize: 14,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        player['average'] != null
-                            ? player['average'].toStringAsFixed(1)
-                            : '0.0',
-                        style: TextStyle(
-                          color: Colors.green[700],
-                          fontSize: 10,
-                        ),
-                      ),
-                      SizedBox(width: 6),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param1', true)),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param2', true)),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param3', true)),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param4', true)),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param5', true)),
-            Expanded(
-                child:
-                    buildGradeButton(_frozenPlayerUsername!, 'param6', true)),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          option(true, Icons.table_rows_rounded,
+              _isHebrew ? 'תצוגת טבלה' : 'Table view'),
+          const SizedBox(width: 2),
+          option(false, Icons.view_agenda_rounded,
+              _isHebrew ? 'תצוגת כרטיסים' : 'Card view'),
+        ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    // Localized text strings
-    String selectedPlayersText =
-        _isHebrew ? 'שחקנים שנבחרו: ' : 'Selected Players: ';
-    String noPlayersText =
-        _isHebrew ? 'אין שחקנים זמינים.' : 'No players available.';
-    String clearText = _isHebrew ? 'נקה' : 'Clear';
-    String submitText = _isHebrew ? 'שלח' : 'Submit';
-    String sortText = _isHebrew ? 'מיין' : 'Sort';
+  Widget _buildHeaderStrip() {
     String roleFilterLabel;
     switch (_roleFilter) {
       case GradeRoleFilter.hideGuests:
@@ -1119,319 +1021,725 @@ class _GradePageState extends State<GradePage> {
         roleFilterLabel = _isHebrew ? 'כל התפקידים' : 'All Roles';
         break;
     }
-    String helpText = _isHebrew ? 'עזרה' : 'help';
-    String explanationText = _isHebrew ? 'עזרה' : 'help1';
 
-    // Sorting players: selected first then alphabetical.
-    List<Map<String, dynamic>> sortedGrading = List.from(grading);
-    sortedGrading.sort((a, b) {
-      bool aSelected = _selectedGradeButtonUsername == a['username'];
-      bool bSelected = _selectedGradeButtonUsername == b['username'];
-      if (aSelected && !bSelected) return -1;
-      if (!aSelected && bSelected) return 1;
-      return a['username'].toLowerCase().compareTo(b['username'].toLowerCase());
-    });
-
-    return RawKeyboardListener(
-        focusNode: _focusNode,
-        autofocus: true,
-        onKey: _handleKeyEvent,
-        child: Directionality(
-            textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
-            child: Scaffold(
-              body: GestureDetector(
-                onTap: () {
-                  // Hide floating buttons and clear selection when clicking background
-                  _removeFloatingButtons(resetSelection: true);
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    image: DecorationImage(
-                      image: AssetImage('assets/images/reka.webp'),
-                      fit: BoxFit.cover,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withOpacity(0.1),
-                        BlendMode.dstATop,
+    return Container(
+      color: AppTheme.appBarGreen,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Row(
+        children: [
+          Flexible(
+            child: PopupMenuButton<GradeRoleFilter>(
+            tooltip: _isHebrew ? 'סינון תפקידים' : 'Role Filter',
+            onSelected: (mode) {
+              _roleFilter = mode;
+              _applyRoleFilter();
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: GradeRoleFilter.all,
+                child: Text(_isHebrew ? 'כל התפקידים' : 'All Roles'),
+              ),
+              PopupMenuItem(
+                value: GradeRoleFilter.hideGuests,
+                child: Text(_isHebrew ? 'ללא אורחים' : 'Hide Guests'),
+              ),
+              PopupMenuItem(
+                value: GradeRoleFilter.guestsOnly,
+                child: Text(_isHebrew ? 'רק אורחים' : 'Guests Only'),
+              ),
+            ],
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.filter_alt_outlined,
+                      color: AppTheme.primaryGreen, size: 20),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      roleFilterLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryGreen,
                       ),
                     ),
                   ),
-                  child: Stack(
-                    children: [
-                      Column(
-                        children: [
-                          SizedBox(height: 10),
-                          Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 16.0),
-                            child: Legend(showTeamAverage: false),
-                          ),
-                          SizedBox(height: 10),
-                          _buildFrozenRowOrInstruction(),
-                          SizedBox(height: 10),
-                          Container(
-                            color: Colors.grey[200],
-                            padding: EdgeInsets.symmetric(
-                                vertical: 4.0, horizontal: 8.0),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  flex: 2,
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.person,
-                                        color: Colors.green[700],
-                                        size: 22,
-                                        semanticLabel:
-                                            _isHebrew ? 'שם משתמש' : 'Username',
-                                      ),
-                                      SizedBox(width: 6),
-                                      TextButton.icon(
-                                        onPressed: () {
-                                          setState(() {
-                                            _isAscending = !_isAscending;
-                                            _sortGradingList();
-                                          });
-                                        },
-                                        icon: Icon(
-                                          Icons.swap_vert,
-                                          color: Colors.green[700],
-                                          size: 24,
-                                        ),
-                                        label: Text(
-                                          sortText,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.green[700],
-                                          ),
-                                        ),
-                                        style: TextButton.styleFrom(
-                                          padding: EdgeInsets.zero,
-                                          minimumSize: Size(0, 0),
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                          alignment: Alignment.centerLeft,
-                                        ),
-                                      ),
-                                      SizedBox(width: 6),
-                                      PopupMenuButton<GradeRoleFilter>(
-                                        tooltip: _isHebrew
-                                            ? 'סינון תפקידים'
-                                            : 'Role Filter',
-                                        onSelected: (mode) {
-                                          _roleFilter = mode;
-                                          _applyRoleFilter();
-                                        },
-                                        itemBuilder: (context) => [
-                                          PopupMenuItem(
-                                            value: GradeRoleFilter.all,
-                                            child: Text(_isHebrew
-                                                ? 'כל התפקידים'
-                                                : 'All Roles'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: GradeRoleFilter.hideGuests,
-                                            child: Text(_isHebrew
-                                                ? 'ללא אורחים'
-                                                : 'Hide Guests'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: GradeRoleFilter.guestsOnly,
-                                            child: Text(_isHebrew
-                                                ? 'רק אורחים'
-                                                : 'Guests Only'),
-                                          ),
-                                        ],
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.filter_alt_outlined,
-                                                color: Colors.green[700],
-                                                size: 20),
-                                            SizedBox(width: 2),
-                                            Text(
-                                              roleFilterLabel,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.green[700],
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            Icon(Icons.arrow_drop_down,
-                                                color: Colors.green[700],
-                                                size: 18),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                ...[
-                                  'param1',
-                                  'param2',
-                                  'param3',
-                                  'param4',
-                                  'param5',
-                                  'param6'
-                                ]
-                                    .map((param) => Expanded(
-                                          child: Tooltip(
-                                            message: _isHebrew
-                                                ? getLegendDefinitions(
-                                                    _sport)[param]!['label_he']
-                                                : getLegendDefinitions(
-                                                    _sport)[param]!['label_en'],
-                                            child: Icon(
-                                              getLegendDefinitions(
-                                                  _sport)[param]!['icon'],
-                                              color: Colors.green[700],
-                                              size: 24,
-                                            ),
-                                          ),
-                                        ))
-                                    .toList(),
-                              ],
-                            ),
-                          ),
-                          SizedBox(height: 10),
-                          Expanded(
-                            child: ListView.builder(
-                              itemCount: grading.length,
-                              itemBuilder: (context, index) {
-                                Map<String, dynamic> player = grading[index];
-                                return buildPlayerRow(player);
-                              },
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(8.0),
-                            child: ElevatedButton(
-                              onPressed: submitGrading,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green[200],
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                ),
-                                padding: EdgeInsets.symmetric(
-                                    horizontal: 32, vertical: 16),
-                              ),
-                              child: Text(
-                                submitText,
-                                style: TextStyle(
-                                  color: Colors.green[700],
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                          SizedBox(height: 10)
-                        ],
+                  const Icon(Icons.arrow_drop_down,
+                      color: AppTheme.primaryGreen, size: 20),
+                ],
+              ),
+            ),
+          ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: _isHebrew ? 'מיין לפי ממוצע' : 'Sort by average',
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: AppTheme.primaryGreen,
+              minimumSize: const Size(44, 42),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: () {
+              setState(() {
+                _isAscending = !_isAscending;
+                _sortGradingList();
+              });
+            },
+            icon: const Icon(Icons.swap_vert, size: 22),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: _isHebrew ? 'עזרה' : 'Help',
+            onPressed: _showLegendSheet,
+            icon: const Icon(Icons.help_outline_rounded, color: Colors.white),
+          ),
+          _buildViewToggle(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubmitButton() {
+    final changed = _changedCount;
+    return SizedBox(
+      height: 56,
+      width: double.infinity,
+      child: ElevatedButton(
+        onPressed: submitGrading,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppTheme.primaryGreen,
+          foregroundColor: Colors.white,
+          elevation: 6,
+          shadowColor: Colors.black.withOpacity(0.3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              _isHebrew ? 'שלח ציונים' : 'Submit grades',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            if (changed > 0) ...[
+              const SizedBox(width: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _isHebrew
+                      ? (changed == 1 ? 'שחקן אחד' : '$changed שחקנים')
+                      : (changed == 1 ? '1 player' : '$changed players'),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _gradeCell({
+    required Map<String, dynamic> player,
+    required int fieldIndex,
+    double size = 42,
+  }) {
+    final field = _gradeFields[fieldIndex];
+    final username = player['username'] as String;
+    final int grade = ((player[field] as num?) ?? 0).round();
+    final bool selected = _selectedGradeButtonUsername == username &&
+        _selectedGradeButtonField == field;
+    final bool changed = _fieldChanged(player, fieldIndex);
+
+    Color bg;
+    Color fg;
+    if (selected) {
+      bg = AppTheme.primaryGreen;
+      fg = Colors.white;
+    } else if (changed) {
+      bg = const Color(0xFFFFF3E0);
+      fg = const Color(0xFF8A4B00);
+    } else if (grade <= 0) {
+      bg = AppTheme.surfaceMuted;
+      fg = const Color(0xFF8A9A91);
+    } else if (grade >= 7) {
+      bg = AppTheme.mintTint;
+      fg = AppTheme.primaryDark;
+    } else {
+      bg = const Color(0xFFF1F4F2);
+      fg = AppTheme.textPrimary;
+    }
+
+    return Semantics(
+      button: true,
+      label:
+          '${_fieldLabel(field)}: ${grade > 0 ? grade : (_isHebrew ? 'ללא ציון' : 'no grade')}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _selectCell(username, field),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: selected
+                ? Border.all(color: AppTheme.primaryDark, width: 2)
+                : null,
+          ),
+          child: Text(
+            grade > 0 ? '$grade' : '–',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Table view: many players at once, quick entry (tap or keyboard)
+  // ---------------------------------------------------------------------------
+
+  static const double _cellSize = 42;
+  static const double _cellGap = 4;
+
+  Widget _buildColumnHeaders() {
+    final defs = getLegendDefinitions(_sport);
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Text(
+              _isHebrew ? 'שחקן' : 'Player',
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+          for (int i = 0; i < _gradeFields.length; i++) ...[
+            if (i > 0) const SizedBox(width: _cellGap),
+            Tooltip(
+              message: _fieldLabel(_gradeFields[i]),
+              child: SizedBox(
+                width: _cellSize,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(defs[_gradeFields[i]]?['icon'] as IconData?,
+                        size: 20, color: AppTheme.primaryGreen),
+                    Text(
+                      _fieldShortLabel(_gradeFields[i]),
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textSecondary,
+                        height: 1.2,
                       ),
-                      // Positioned(
-                      //   bottom: 10,
-                      //   left: 20,
-                      //   right: 20,
-                      //   child: Row(
-                      //     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      //     children: [
-                      //       TextButton(
-                      //         onPressed: _showEnglishExplanation,
-                      //         child: Text(
-                      //           _isHebrew ? explanationText : helpText,
-                      //           style: TextStyle(
-                      //             color: Colors.green,
-                      //             fontSize: 16,
-                      //           ),
-                      //           textAlign: TextAlign.center,
-                      //         ),
-                      //       ),
-                      //       // Optionally, show only one explanation button based on language.
-                      //     ],
-                      //   ),
-                      // ),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTableRow(Map<String, dynamic> player) {
+    final username = player['username'] as String;
+    final bool active = _frozenPlayerUsername == username;
+    return Material(
+      color: active ? const Color(0xFFF2F9F2) : Colors.white,
+      child: InkWell(
+        onTap: () => _selectPlayer(username),
+        child: Container(
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Color(0xFFEDF2EE))),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      username,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '${_isHebrew ? 'ממוצע' : 'Avg'} ${_avgText(player)}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              for (int i = 0; i < _gradeFields.length; i++) ...[
+                if (i > 0) const SizedBox(width: _cellGap),
+                _gradeCell(player: player, fieldIndex: i, size: _cellSize),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Pinned editor for the selected cell: player, category and 1-10 strip.
+  Widget _buildEditorPanel() {
+    final username = _selectedGradeButtonUsername;
+    final field = _selectedGradeButtonField;
+    if (username == null || field == null) {
+      return Container(
+        width: double.infinity,
+        color: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(Icons.touch_app_rounded,
+                color: AppTheme.primaryGreen, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _isHebrew
+                    ? 'גע בציון כדי לשנות אותו, או בחר תא והקלד 1-10'
+                    : 'Tap a grade to change it, or pick a cell and type 1-10',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primaryDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final index = _indexOfPlayer(username);
+    if (index < 0) return const SizedBox.shrink();
+    final player = grading[index];
+    final int current = ((player[field] as num?) ?? 0).round();
+
+    return Container(
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF2F9F2),
+        border: Border(bottom: BorderSide(color: AppTheme.outlineSoft)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${_fieldLabel(field)} · $username',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.primaryDark,
                   ),
                 ),
               ),
-            )));
+              IconButton(
+                tooltip: _isHebrew ? 'סגור' : 'Close',
+                onPressed: () => setState(() {
+                  _selectedGradeButtonUsername = null;
+                  _selectedGradeButtonField = null;
+                }),
+                icon: const Icon(Icons.close_rounded,
+                    color: AppTheme.textSecondary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              for (int k = 1; k <= 10; k++) ...[
+                if (k > 1) const SizedBox(width: 4),
+                Expanded(
+                  child: Material(
+                    color: k == current ? AppTheme.primaryGreen : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _pickGrade(k),
+                      child: Container(
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: k == current
+                                ? AppTheme.primaryGreen
+                                : AppTheme.outlineSoft,
+                          ),
+                        ),
+                        child: Text(
+                          '$k',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: k == current
+                                ? Colors.white
+                                : AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
   }
-}
 
-class GradeButton extends StatefulWidget {
-  final int? grade;
-  final IconData? icon;
-  final bool isSelected;
-  final bool isRowSelected;
-  final VoidCallback onIncrement;
-  final VoidCallback onDecrement;
-  final Function(LayerLink link) onTap; // Changed to accept LayerLink
-  final String imagePath;
+  Widget _buildTableView() {
+    return Column(
+      children: [
+        _buildEditorPanel(),
+        _buildColumnHeaders(),
+        const Divider(height: 1),
+        Expanded(
+          child: grading.isEmpty
+              ? _buildEmpty()
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 96),
+                  itemCount: grading.length,
+                  itemBuilder: (context, index) =>
+                      _buildTableRow(grading[index]),
+                ),
+        ),
+      ],
+    );
+  }
 
-  GradeButton({
-    required this.grade,
-    required this.icon,
-    required this.isSelected,
-    required this.isRowSelected,
-    required this.onIncrement,
-    required this.onDecrement,
-    required this.onTap,
-    required this.imagePath,
-  });
+  // ---------------------------------------------------------------------------
+  // Card view: one roomy card per player, big +/- buttons
+  // ---------------------------------------------------------------------------
 
-  @override
-  _GradeButtonState createState() => _GradeButtonState();
-}
+  Widget _buildPlayerCard(Map<String, dynamic> player) {
+    final username = player['username'] as String;
+    final bool expanded = _frozenPlayerUsername == username;
+    final int changedFields = [
+      for (int i = 0; i < _gradeFields.length; i++)
+        if (_fieldChanged(player, i)) i
+    ].length;
+    final initial =
+        username.isNotEmpty ? username.characters.first.toUpperCase() : '?';
+    final avg = _avgText(player);
 
-class _GradeButtonState extends State<GradeButton> {
-  final LayerLink _layerLink = LayerLink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(
+          color: expanded ? AppTheme.primaryGreen : AppTheme.outlineSoft,
+          width: expanded ? 2 : 1,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          onTap: () => _selectPlayer(username),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 21,
+                      backgroundColor:
+                          expanded ? AppTheme.mintTint : AppTheme.surfaceMuted,
+                      child: Text(
+                        initial,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: expanded
+                              ? AppTheme.primaryGreen
+                              : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        username,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (changedFields > 0)
+                      Container(
+                        margin: const EdgeInsetsDirectional.only(end: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF3E0),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          _isHebrew
+                              ? (changedFields == 1
+                                  ? 'שינוי אחד'
+                                  : '$changedFields שינויים')
+                              : (changedFields == 1
+                                  ? '1 change'
+                                  : '$changedFields changes'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF8A4B00),
+                          ),
+                        ),
+                      ),
+                    Text(
+                      avg,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: avg == '–'
+                            ? const Color(0xFF8A9A91)
+                            : AppTheme.primaryGreen,
+                      ),
+                    ),
+                    Icon(
+                      expanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (!expanded)
+                  Row(
+                    children: [
+                      for (int i = 0; i < _gradeFields.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        Expanded(
+                          child: Builder(builder: (context) {
+                            final g = ((player[_gradeFields[i]] as num?) ?? 0)
+                                .round();
+                            final changed = _fieldChanged(player, i);
+                            return Container(
+                              height: 34,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: changed
+                                    ? const Color(0xFFFFF3E0)
+                                    : (g <= 0
+                                        ? AppTheme.surfaceMuted
+                                        : (g >= 7
+                                            ? AppTheme.mintTint
+                                            : const Color(0xFFF1F4F2))),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                g > 0 ? '$g' : '–',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: changed
+                                      ? const Color(0xFF8A4B00)
+                                      : (g <= 0
+                                          ? const Color(0xFF8A9A91)
+                                          : AppTheme.textPrimary),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ],
+                    ],
+                  )
+                else
+                  for (int i = 0; i < _gradeFields.length; i++)
+                    _buildStepperRow(player, i),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStepperRow(Map<String, dynamic> player, int fieldIndex) {
+    final username = player['username'] as String;
+    final field = _gradeFields[fieldIndex];
+    final int grade = ((player[field] as num?) ?? 0).round();
+    final bool changed = _fieldChanged(player, fieldIndex);
+    return SizedBox(
+      height: 52,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _fieldLabel(field),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+            ),
+          ),
+          SizedBox(
+            width: 46,
+            height: 46,
+            child: OutlinedButton(
+              onPressed: () => _decrementGrade(username, field),
+              style: OutlinedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(46, 46),
+                backgroundColor: Colors.white,
+                foregroundColor: AppTheme.primaryGreen,
+                side: const BorderSide(color: Color(0xFFB9C4BE), width: 1.4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Icon(Icons.remove_rounded,
+                  semanticLabel: _isHebrew ? 'הורד ציון' : 'Decrease Grade'),
+            ),
+          ),
+          SizedBox(
+            width: 44,
+            child: Text(
+              grade > 0 ? '$grade' : '–',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: changed ? const Color(0xFFB35C00) : AppTheme.textPrimary,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 46,
+            height: 46,
+            child: ElevatedButton(
+              onPressed: () => _incrementGrade(username, field),
+              style: ElevatedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(46, 46),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Icon(Icons.add_rounded,
+                  semanticLabel: _isHebrew ? 'העלה ציון' : 'Increase Grade'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCardView() {
+    if (grading.isEmpty) return _buildEmpty();
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+      itemCount: grading.length,
+      itemBuilder: (context, index) => _buildPlayerCard(grading[index]),
+    );
+  }
+
+  Widget _buildEmpty() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          _isHebrew ? 'אין שחקנים זמינים.' : 'No players available.',
+          style: const TextStyle(fontSize: 17, color: AppTheme.textSecondary),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior:
-          HitTestBehavior.translucent, // Ensure the whole cell is tappable
-      onTap: () {
-        widget.onTap(_layerLink);
-      },
-      child: Center(
-        child: CompositedTransformTarget(
-          link: _layerLink,
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: widget.isSelected
-                  ? Colors.green[100]
-                  : (widget.isRowSelected
-                      ? Colors.green[50]
-                      : (widget.grade != null && widget.grade! > 0)
-                          ? Colors.white
-                          : Colors.white),
-            ),
-            alignment: Alignment.center,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                widget.grade != null && widget.grade! > 0
-                    ? Text(
-                        '${widget.grade}',
-                        style: TextStyle(
-                          color: Colors.green,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                        textAlign: TextAlign.center,
-                      )
-                    : CircleAvatar(
-                        radius: 10,
-                        backgroundImage: AssetImage(widget.imagePath),
-                        backgroundColor: Colors.transparent,
-                      ),
-              ],
-            ),
+    return RawKeyboardListener(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKey: _handleKeyEvent,
+      child: Directionality(
+        textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        child: Scaffold(
+          backgroundColor: AppTheme.backgroundLight,
+          body: Stack(
+            children: [
+              AppTheme.background(opacity: 0.12),
+              Column(
+                children: [
+                  _buildHeaderStrip(),
+                  Expanded(
+                    child: _tableView ? _buildTableView() : _buildCardView(),
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: SafeArea(top: false, child: _buildSubmitButton()),
+              ),
+            ],
           ),
         ),
       ),

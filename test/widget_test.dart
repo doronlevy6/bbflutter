@@ -1,30 +1,42 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
+// Messages about queued writes are shown in the app's language.
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:bbapp/main.dart';
+import 'package:bb22/services/pending_changes.dart';
+
+Map<String, dynamic> _item(String method, String endpoint,
+        [Map<String, dynamic>? body]) =>
+    {'method': method, 'endpoint': endpoint, 'body': body ?? {}};
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  group('describeQueueItem', () {
+    test('English stays the default', () {
+      expect(
+        describeQueueItem(_item('POST', 'add-player', {'username': 'kobe'})),
+        'New player kobe',
+      );
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('Hebrew when the app is in Hebrew', () {
+      expect(
+        describeQueueItem(
+          _item('POST', 'finance/add-payment',
+              {'amount': 30, 'username': 'ari'}),
+          hebrew: true,
+        ),
+        'תשלום של 30 עבור ari',
+      );
+      expect(
+        describeQueueItem(
+          _item('POST', 'rankings', {'rater_username': 'doron'}),
+          hebrew: true,
+        ),
+        'ציונים של doron',
+      );
+      expect(
+        describeQueueItem(_item('DELETE', 'finance/delete-payment/7'),
+            hebrew: true),
+        'מחיקת תשלום',
+      );
+    });
   });
 }

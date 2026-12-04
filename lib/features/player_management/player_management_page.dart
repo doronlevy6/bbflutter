@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../config/theme.dart';
 import '../../services/api_service.dart';
 import '../../services/pending_changes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -57,6 +58,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   StreamSubscription<Map<String, dynamic>>? _syncedSub;
   StreamSubscription<Map<String, dynamic>>? _rejectedSub;
   bool _isSyncing = false;
+  bool _isHebrew = false;
 
   // Last player list from the server or cache, before pending players are
   // added on top.
@@ -65,8 +67,16 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   @override
   void initState() {
     super.initState();
+    _loadLanguage();
     _checkAccess();
     _startSyncListener();
+  }
+
+  Future<void> _loadLanguage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final isHebrew = prefs.getBool('isHebrew') ?? false;
+    if (!mounted) return;
+    setState(() => _isHebrew = isHebrew);
   }
 
   void _startSyncListener() {
@@ -179,7 +189,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         _showError(response['message']);
       }
     } catch (e) {
-      if (mounted && players.isEmpty) _showError('Failed to fetch players: $e');
+      if (mounted && players.isEmpty) _showError(_isHebrew
+          ? 'טעינת השחקנים נכשלה: $e'
+          : 'Failed to fetch players: $e');
     } finally {
       if (mounted) {
         setState(() {
@@ -233,14 +245,14 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-          content: Text(message, style: TextStyle(color: Colors.white)),
+          content: _snackText(message, color: Colors.white),
           backgroundColor: Colors.red),
     );
   }
 
   void _showSuccess(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.green),
+      SnackBar(content: _snackText(message), backgroundColor: Colors.green),
     );
   }
 
@@ -302,7 +314,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         await _invalidateTeamSummaryCache();
       }
 
-      _showSuccess('Players enlistment and roles updated successfully!');
+      _showSuccess(_isHebrew
+          ? 'הרישום והתפקידים של השחקנים עודכנו בהצלחה!'
+          : 'Players enlistment and roles updated successfully!');
 
       // Update initialSelections and initialRoles to reflect current state
       setState(() {
@@ -320,7 +334,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
       // Save the updated enlisted players to SharedPreferences
       await _saveEnlistedPlayers(selectedUsernames);
     } catch (e) {
-      _showError('Error updating players enlistment: $e');
+      _showError(_isHebrew
+          ? 'שגיאה בעדכון רישום השחקנים: $e'
+          : 'Error updating players enlistment: $e');
     }
   }
 
@@ -434,22 +450,70 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     });
   }
 
-  String _sortLabel() {
-    switch (_sortMode) {
-      case PlayerSortMode.nameAsc:
-        return 'Name A-Z';
-      case PlayerSortMode.nameDesc:
-        return 'Name Z-A';
-      case PlayerSortMode.enlistedFirst:
-        return 'Enlisted First';
-      case PlayerSortMode.notEnlistedFirst:
-        return 'Not Enlisted First';
-      case PlayerSortMode.managerFirst:
-        return 'Managers First';
-      case PlayerSortMode.guestFirst:
-        return 'Guests First';
-    }
+  // ---------- Shared dialog styling / direction helpers ----------
+
+  TextDirection get _dir => _isHebrew ? TextDirection.rtl : TextDirection.ltr;
+
+  Widget _withDir(Widget child) =>
+      Directionality(textDirection: _dir, child: child);
+
+  Widget _snackText(String message, {Color? color}) => Directionality(
+        textDirection: _dir,
+        child: Text(message,
+            style: color == null ? null : TextStyle(color: color)),
+      );
+
+  /// Primary dialog action: height 52, radius 16, green (or [color]).
+  ButtonStyle _dlgPrimaryStyle({Color? color}) => ElevatedButton.styleFrom(
+        backgroundColor: color ?? AppTheme.primaryGreen,
+        foregroundColor: Colors.white,
+        minimumSize: Size(110, 52),
+        padding: EdgeInsets.symmetric(horizontal: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      );
+
+  /// Secondary dialog action (plain text button).
+  ButtonStyle _dlgSecondaryStyle({Color? color}) => TextButton.styleFrom(
+        foregroundColor: color ?? AppTheme.textSecondary,
+        minimumSize: Size(88, 52),
+        textStyle: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      );
+
+  Widget _dlgTitle(IconData icon, String text, {Color? color}) {
+    final c = color ?? AppTheme.primaryGreen;
+    return Row(
+      children: [
+        Container(
+          padding: EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: c.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: c, size: 26),
+        ),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 21),
+          ),
+        ),
+      ],
+    );
   }
+
+  InputDecoration _dlgField(String label, IconData icon) => InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(fontSize: 16),
+        prefixIcon: Icon(icon, color: AppTheme.primaryGreen),
+      );
+
+  List<DropdownMenuItem<String>> _roleDropdownItems() => [
+        DropdownMenuItem(value: 'player', child: Text(_roleLabel('player'))),
+        DropdownMenuItem(value: 'guest', child: Text(_roleLabel('guest'))),
+        DropdownMenuItem(value: 'manager', child: Text(_roleLabel('manager'))),
+      ];
 
   Future<void> _addPlayer() async {
     final usernameController = TextEditingController();
@@ -459,84 +523,47 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
     await showDialog(
       context: context,
-      builder: (context) => StatefulBuilder(
+      builder: (context) => _withDir(StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20)),
-                title: Row(
-                  children: [
-                    Container(
-                      padding: EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.deepPurple.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.person_add_rounded,
-                          color: Colors.deepPurple, size: 28),
-                    ),
-                    SizedBox(width: 12),
-                    Text(
-                      'Add New Player',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-                    ),
-                  ],
-                ),
+                title: _dlgTitle(Icons.person_add_rounded,
+                    _isHebrew ? 'הוספת שחקן חדש' : 'Add New Player'),
                 content: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(
                         controller: usernameController,
-                        decoration: InputDecoration(
-                          labelText: 'Username',
-                          prefixIcon:
-                              Icon(Icons.person, color: Colors.deepPurple),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'שם משתמש' : 'Username', Icons.person),
                       ),
                       SizedBox(height: 16),
                       TextField(
                         controller: emailController,
-                        decoration: InputDecoration(
-                          labelText: 'Email (Optional)',
-                          prefixIcon:
-                              Icon(Icons.email, color: Colors.deepPurple),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'אימייל (אופציונלי)' : 'Email (Optional)',
+                            Icons.email),
                       ),
                       SizedBox(height: 16),
                       TextField(
                         controller: passwordController,
-                        decoration: InputDecoration(
-                          labelText: 'Password (Default: 123456)',
-                          prefixIcon:
-                              Icon(Icons.lock, color: Colors.deepPurple),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'סיסמה' : 'Password',
+                            Icons.lock).copyWith(
+                          helperText: _isHebrew
+                              ? 'ברירת מחדל: 123456'
+                              : 'Default: 123456',
                         ),
                         obscureText: true,
                       ),
                       SizedBox(height: 16),
                       DropdownButtonFormField<String>(
                         value: selectedRole,
-                        decoration: InputDecoration(
-                          labelText: 'Role',
-                          prefixIcon:
-                              Icon(Icons.badge, color: Colors.deepPurple),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'player', child: Text('Player')),
-                          DropdownMenuItem(
-                              value: 'guest', child: Text('Guest')),
-                          DropdownMenuItem(
-                              value: 'manager', child: Text('Manager')),
-                        ],
+                        decoration:
+                            _dlgField(_isHebrew ? 'תפקיד' : 'Role', Icons.badge),
+                        items: _roleDropdownItems(),
                         onChanged: (value) {
                           setDialogState(() {
                             selectedRole = value ?? 'player';
@@ -548,30 +575,28 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                 ),
                 actions: [
                   TextButton(
+                    style: _dlgSecondaryStyle(),
                     onPressed: () => Navigator.pop(context),
-                    child: Text('Cancel',
-                        style: TextStyle(color: Colors.grey[600])),
+                    child: Text(_isHebrew ? 'ביטול' : 'Cancel'),
                   ),
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.deepPurple,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    ),
+                    style: _dlgPrimaryStyle(),
                     onPressed: () async {
                       final username = usernameController.text.trim();
                       final email = emailController.text.trim();
                       final password = passwordController.text.trim();
 
                       if (username.isEmpty) {
-                        _showError('Username is required');
+                        _showError(_isHebrew
+                            ? 'יש להזין שם משתמש'
+                            : 'Username is required');
                         return;
                       }
                       if (players.any((p) =>
                           (p['username'] ?? '').toString() == username)) {
-                        _showError('Username already exists in the team');
+                        _showError(_isHebrew
+                            ? 'שם המשתמש כבר קיים בקבוצה'
+                            : 'Username already exists in the team');
                         return;
                       }
 
@@ -588,18 +613,20 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                         });
                         if (!mounted) return;
                         Navigator.pop(context);
-                        _showSuccess(
-                            'Player added. Syncing to the server in the background.');
+                        _showSuccess(_isHebrew
+                            ? 'השחקן נוסף. הסנכרון לשרת מתבצע ברקע.'
+                            : 'Player added. Syncing to the server in the background.');
                         await _invalidateTeamSummaryCache();
                       } catch (e) {
-                        _showError('Error adding player: $e');
+                        _showError(_isHebrew
+                            ? 'שגיאה בהוספת שחקן: $e'
+                            : 'Error adding player: $e');
                       }
                     },
-                    child: Text('Add',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(_isHebrew ? 'הוספה' : 'Add'),
                   ),
                 ],
-              )),
+              ))),
     );
   }
 
@@ -610,8 +637,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
   void _showPendingPlayerNotice() {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-            'This player is still being saved on the server. Try again in a moment.'),
+        content: _snackText(_isHebrew
+            ? 'השחקן עדיין נשמר בשרת. אפשר לנסות שוב בעוד רגע.'
+            : 'This player is still being saved on the server. Try again in a moment.'),
         backgroundColor: Colors.orange,
       ),
     );
@@ -630,83 +658,41 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
     await showDialog(
       context: context,
-      builder: (context) => StatefulBuilder(
+      builder: (context) => _withDir(StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20)),
-                title: Row(
-                  children: [
-                    Container(
-                      padding: EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.edit_rounded,
-                          color: Colors.blue[700], size: 28),
-                    ),
-                    SizedBox(width: 12),
-                    Text(
-                      'Edit Player',
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-                    ),
-                  ],
-                ),
+                title: _dlgTitle(
+                    Icons.edit_rounded, _isHebrew ? 'עריכת שחקן' : 'Edit Player'),
                 content: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(
                         controller: usernameController,
-                        decoration: InputDecoration(
-                          labelText: 'Username',
-                          prefixIcon:
-                              Icon(Icons.person, color: Colors.blue[700]),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'שם משתמש' : 'Username', Icons.person),
                       ),
                       SizedBox(height: 16),
                       TextField(
                         controller: emailController,
-                        decoration: InputDecoration(
-                          labelText: 'Email',
-                          prefixIcon:
-                              Icon(Icons.email, color: Colors.blue[700]),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'אימייל' : 'Email', Icons.email),
                       ),
                       SizedBox(height: 16),
                       TextField(
                         controller: passwordController,
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          prefixIcon: Icon(Icons.lock, color: Colors.blue[700]),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
+                        style: TextStyle(fontSize: 16),
+                        decoration: _dlgField(
+                            _isHebrew ? 'סיסמה' : 'Password', Icons.lock),
                         obscureText: false,
                       ),
                       SizedBox(height: 16),
                       DropdownButtonFormField<String>(
                         value: selectedRole,
-                        decoration: InputDecoration(
-                          labelText: 'Role',
-                          prefixIcon:
-                              Icon(Icons.badge, color: Colors.blue[700]),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'player', child: Text('Player')),
-                          DropdownMenuItem(
-                              value: 'guest', child: Text('Guest')),
-                          DropdownMenuItem(
-                              value: 'manager', child: Text('Manager')),
-                        ],
+                        decoration:
+                            _dlgField(_isHebrew ? 'תפקיד' : 'Role', Icons.badge),
+                        items: _roleDropdownItems(),
                         onChanged: (value) {
                           setDialogState(() {
                             selectedRole = value ?? 'player';
@@ -718,18 +704,12 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                 ),
                 actions: [
                   TextButton(
+                    style: _dlgSecondaryStyle(),
                     onPressed: () => Navigator.pop(context),
-                    child: Text('Cancel',
-                        style: TextStyle(color: Colors.grey[600])),
+                    child: Text(_isHebrew ? 'ביטול' : 'Cancel'),
                   ),
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue[700],
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    ),
+                    style: _dlgPrimaryStyle(),
                     onPressed: () async {
                       Navigator.pop(context);
                       try {
@@ -757,20 +737,23 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                             });
                           }
                           await _invalidateTeamSummaryCache();
-                          _showSuccess('Player updated successfully');
+                          _showSuccess(_isHebrew
+                              ? 'השחקן עודכן בהצלחה'
+                              : 'Player updated successfully');
                           fetchPlayers();
                         } else {
                           _showError(response['message']);
                         }
                       } catch (e) {
-                        _showError('Error updating player: $e');
+                        _showError(_isHebrew
+                            ? 'שגיאה בעדכון שחקן: $e'
+                            : 'Error updating player: $e');
                       }
                     },
-                    child: Text('Save',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(_isHebrew ? 'שמירה' : 'Save'),
                   ),
                 ],
-              )),
+              ))),
     );
   }
 
@@ -785,35 +768,44 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
     bool? confirm = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-                title: Text('Delete Player?'),
-                content:
-                    Text('This will delete $username and all their history.'),
+        builder: (context) => _withDir(AlertDialog(
+                title: _dlgTitle(Icons.delete_outline_rounded,
+                    _isHebrew ? 'למחוק את השחקן?' : 'Delete Player?',
+                    color: AppTheme.danger),
+                content: Text(
+                    _isHebrew
+                        ? 'פעולה זו תמחק את $username ואת כל ההיסטוריה שלו.'
+                        : 'This will delete $username and all their history.',
+                    style: TextStyle(fontSize: 16)),
                 actions: [
                   TextButton(
+                      style: _dlgSecondaryStyle(),
                       onPressed: () => Navigator.pop(context, false),
-                      child: Text('Cancel')),
+                      child: Text(_isHebrew ? 'ביטול' : 'Cancel')),
                   ElevatedButton(
                     onPressed: () => Navigator.pop(context, true),
-                    child: Text('Delete'),
-                    style:
-                        ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                    child: Text(_isHebrew ? 'מחיקה' : 'Delete'),
+                    style: _dlgPrimaryStyle(color: AppTheme.danger),
                   ),
-                ]));
+                ])));
 
     if (confirm != true) return;
 
     try {
       final response = await apiService.delete('delete-player/$username');
       if (response['success']) {
-        _showSuccess('Player deleted successfully');
+        _showSuccess(_isHebrew
+            ? 'השחקן נמחק בהצלחה'
+            : 'Player deleted successfully');
         await _invalidateTeamSummaryCache();
         fetchPlayers();
       } else {
         _showError(response['message']);
       }
     } catch (e) {
-      _showError('Error deleting player: $e');
+      _showError(_isHebrew
+          ? 'שגיאה במחיקת שחקן: $e'
+          : 'Error deleting player: $e');
     }
   }
 
@@ -823,7 +815,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
   Future<void> _showSaveGameDialog() async {
     if (selectedUsernames.isEmpty) {
-      _showError('No players selected to save!');
+      _showError(_isHebrew
+          ? 'לא נבחרו שחקנים לשמירה!'
+          : 'No players selected to save!');
       return;
     }
 
@@ -849,18 +843,12 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return StatefulBuilder(
+        return _withDir(StatefulBuilder(
           builder: (context, setState) {
             String _formatDate(DateTime d) {
-              List<String> days = [
-                'Mon',
-                'Tue',
-                'Wed',
-                'Thu',
-                'Fri',
-                'Sat',
-                'Sun'
-              ];
+              List<String> days = _isHebrew
+                  ? ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳']
+                  : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
               return "${days[d.weekday - 1]}, ${d.day}/${d.month}/${d.year}";
             }
 
@@ -888,13 +876,8 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
             }
 
             return AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
-              title: Row(children: [
-                Icon(Icons.save, color: Colors.green[700], size: 24),
-                SizedBox(width: 8),
-                Text('Save Game', style: TextStyle(fontSize: 18)),
-              ]),
+              title: _dlgTitle(
+                  Icons.save, _isHebrew ? 'שמירת משחק' : 'Save Game'),
               content: Container(
                 width: double.maxFinite,
                 child: SingleChildScrollView(
@@ -903,18 +886,18 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // SESSION MODE SELECTION
-                      Text('Game Session',
+                      Text(_isHebrew ? 'מפגש משחק' : 'Game Session',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.blue[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
                             child: RadioListTile<String>(
-                              title: Text('New Session',
-                                  style: TextStyle(fontSize: 13)),
+                              title: Text(_isHebrew ? 'מפגש חדש' : 'New Session',
+                                  style: TextStyle(fontSize: 15)),
                               value: 'new',
                               groupValue: sessionMode,
                               dense: true,
@@ -925,8 +908,8 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                           ),
                           Expanded(
                             child: RadioListTile<String>(
-                              title: Text('Existing',
-                                  style: TextStyle(fontSize: 13)),
+                              title: Text(_isHebrew ? 'קיים' : 'Existing',
+                                  style: TextStyle(fontSize: 15)),
                               value: 'existing',
                               groupValue: sessionMode,
                               dense: true,
@@ -950,19 +933,19 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                         if (loadingSessions)
                           Center(child: CircularProgressIndicator())
                         else if (availableSessions.isEmpty)
-                          Text('No existing sessions found',
-                              style:
-                                  TextStyle(fontSize: 12, color: Colors.grey))
+                          Text(
+                              _isHebrew
+                                  ? 'לא נמצאו מפגשים קיימים'
+                                  : 'No existing sessions found',
+                              style: TextStyle(
+                                  fontSize: 14, color: AppTheme.textSecondary))
                         else
                           DropdownButtonFormField<String>(
+                            isExpanded: true,
                             decoration: InputDecoration(
-                              labelText: 'Select Session',
-                              labelStyle: TextStyle(fontSize: 13),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8)),
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 10),
+                              labelText:
+                                  _isHebrew ? 'בחירת מפגש' : 'Select Session',
+                              labelStyle: TextStyle(fontSize: 16),
                             ),
                             value: selectedSessionId,
                             menuMaxHeight: 120, // Limit height to show ~2 items
@@ -974,8 +957,8 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                               return DropdownMenuItem(
                                 value: sessionId,
                                 child: Text(
-                                  '$sessionId ($playerCount players) ${notes.isNotEmpty ? "- $notes" : ""}',
-                                  style: TextStyle(fontSize: 12),
+                                  '$sessionId ($playerCount ${_isHebrew ? 'שחקנים' : 'players'}) ${notes.isNotEmpty ? "- $notes" : ""}',
+                                  style: TextStyle(fontSize: 14),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               );
@@ -1015,23 +998,25 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                               Navigator.pop(context);
                               _showManageSessionDialog(selectedSessionId!);
                             },
-                            icon: Icon(Icons.edit, size: 16),
-                            label: Text('Manage Players in Session',
-                                style: TextStyle(fontSize: 12)),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.blue[700],
-                            ),
+                            icon: Icon(Icons.edit, size: 18),
+                            label: Text(
+                                _isHebrew
+                                    ? 'ניהול שחקנים במפגש'
+                                    : 'Manage Players in Session',
+                                style: TextStyle(fontSize: 15)),
+                            style: _dlgSecondaryStyle(
+                                color: AppTheme.primaryGreen),
                           ),
                         SizedBox(height: 12),
                       ],
 
                       // DATE & TIME SELECTION (for new sessions or display for existing)
                       if (sessionMode == 'new') ...[
-                        Text('Date & Time',
+                        Text(_isHebrew ? 'תאריך ושעה' : 'Date & Time',
                             style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: Colors.green[800])),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16,
+                                color: AppTheme.primaryGreen)),
                         SizedBox(height: 8),
                         Row(
                           children: [
@@ -1040,7 +1025,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                               child: OutlinedButton.icon(
                                 icon: Icon(Icons.calendar_today, size: 16),
                                 label: Text(_formatDate(selectedDate),
-                                    style: TextStyle(fontSize: 13)),
+                                    style: TextStyle(fontSize: 14)),
                                 style: OutlinedButton.styleFrom(
                                   padding: EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 12),
@@ -1065,7 +1050,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                               child: OutlinedButton.icon(
                                 icon: Icon(Icons.access_time, size: 16),
                                 label: Text(_formatTime(selectedTime),
-                                    style: TextStyle(fontSize: 13)),
+                                    style: TextStyle(fontSize: 14)),
                                 style: OutlinedButton.styleFrom(
                                   padding: EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 12),
@@ -1105,18 +1090,20 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                         Container(
                           padding: EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.blue[50],
-                            borderRadius: BorderRadius.circular(8),
+                            color: AppTheme.mintTint,
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
                             children: [
                               Icon(Icons.info_outline,
-                                  size: 16, color: Colors.blue[700]),
+                                  size: 18, color: AppTheme.primaryGreen),
                               SizedBox(width: 8),
                               Text(
-                                '${_formatDate(selectedDate)} at ${_formatTime(selectedTime)}',
+                                _isHebrew
+                                    ? '${_formatDate(selectedDate)} בשעה ${_formatTime(selectedTime)}'
+                                    : '${_formatDate(selectedDate)} at ${_formatTime(selectedTime)}',
                                 style: TextStyle(
-                                    fontSize: 13, color: Colors.blue[900]),
+                                    fontSize: 15, color: AppTheme.primaryDark),
                               ),
                             ],
                           ),
@@ -1127,93 +1114,86 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                       // NOTES - COMPACT
                       TextField(
                         controller: notesController,
-                        style: TextStyle(fontSize: 13),
+                        style: TextStyle(fontSize: 16),
                         decoration: InputDecoration(
-                          hintText: 'Notes (optional)',
-                          hintStyle:
-                              TextStyle(fontSize: 12, color: Colors.grey),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8)),
+                          labelText:
+                              _isHebrew ? 'הערות (אופציונלי)' : 'Notes (optional)',
+                          labelStyle: TextStyle(fontSize: 16),
                         ),
                       ),
                       SizedBox(height: 12),
 
                       // HALL COST SECTION
-                      Text('Hall Cost',
+                      Text(_isHebrew ? 'עלות אולם' : 'Hall Cost',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.teal[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 6),
                       TextField(
                         controller: hallCostController,
                         keyboardType: TextInputType.number,
-                        style: TextStyle(fontSize: 13),
+                        style: TextStyle(fontSize: 16),
                         decoration: InputDecoration(
-                          hintText: 'Use hall default',
-                          helperText:
-                              'Only fill this if this specific night cost differently.',
-                          helperStyle:
-                              TextStyle(fontSize: 11, color: Colors.grey[600]),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8)),
-                          prefixIcon: Icon(Icons.home_work, size: 18),
+                          hintText: _isHebrew
+                              ? 'ברירת המחדל של האולם'
+                              : 'Use hall default',
+                          helperText: _isHebrew
+                              ? 'למלא רק אם הערב הזה עלה סכום אחר.'
+                              : 'Only fill this if this specific night cost differently.',
+                          helperMaxLines: 2,
+                          helperStyle: TextStyle(
+                              fontSize: 13, color: AppTheme.textSecondary),
+                          prefixIcon: Icon(Icons.home_work, size: 22),
                         ),
                       ),
                       SizedBox(height: 12),
 
                       // COST SECTION
-                      Text('Cost',
+                      Text(_isHebrew ? 'עלות' : 'Cost',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.green[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 6),
                       TextField(
                           controller: costController,
                           keyboardType: TextInputType.number,
-                          style: TextStyle(fontSize: 13),
+                          style: TextStyle(fontSize: 16),
                           decoration: InputDecoration(
-                            hintText: 'Use default',
-                            hintStyle:
-                                TextStyle(fontSize: 12, color: Colors.grey),
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 10),
-                            border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8)),
-                            prefixIcon: Icon(Icons.attach_money, size: 18),
+                            hintText:
+                                _isHebrew ? 'ברירת מחדל' : 'Use default',
+                            prefixIcon: Icon(Icons.attach_money, size: 22),
                           )),
 
                       // FORCE OVERRIDE - COMPACT
                       CheckboxListTile(
-                        title: Text('Force for all',
-                            style: TextStyle(fontSize: 13)),
-                        subtitle: Text('Ignore individual discounts',
-                            style: TextStyle(fontSize: 11, color: Colors.grey)),
+                        title: Text(_isHebrew ? 'אכיפה על כולם' : 'Force for all',
+                            style: TextStyle(fontSize: 15)),
+                        subtitle: Text(
+                            _isHebrew
+                                ? 'להתעלם מהנחות אישיות'
+                                : 'Ignore individual discounts',
+                            style: TextStyle(
+                                fontSize: 13, color: AppTheme.textSecondary)),
                         value: forceOverrideAll,
                         onChanged: (val) =>
                             setState(() => forceOverrideAll = val!),
                         controlAffinity: ListTileControlAffinity.leading,
                         contentPadding: EdgeInsets.zero,
                         dense: true,
-                        activeColor: Colors.orange,
+                        activeColor: AppTheme.primaryGreen,
                       ),
 
                       // INDIVIDUAL COSTS - COLLAPSED BY DEFAULT
                       ExpansionTile(
                         tilePadding: EdgeInsets.zero,
-                        title: Text('Per-player costs',
+                        title: Text(
+                            _isHebrew ? 'עלות לכל שחקן' : 'Per-player costs',
                             style: TextStyle(
-                                fontSize: 13, color: Colors.grey[700])),
-                        leading:
-                            Icon(Icons.group, size: 18, color: Colors.grey),
+                                fontSize: 15, color: AppTheme.textSecondary)),
+                        leading: Icon(Icons.group,
+                            size: 22, color: AppTheme.textSecondary),
                         children: [
                           Container(
                             height: 200,
@@ -1231,26 +1211,27 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                     children: [
                                       Text(username,
                                           style: TextStyle(
-                                              fontSize: 12,
+                                              fontSize: 14,
                                               fontWeight: FontWeight.w600)),
                                       SizedBox(height: 6),
                                       Row(
                                         children: [
                                           SizedBox(
-                                            width: 70,
+                                            width: 80,
                                             child: TextField(
-                                              style: TextStyle(fontSize: 12),
+                                              style: TextStyle(fontSize: 14),
                                               decoration: InputDecoration(
                                                 hintText: '-',
                                                 hintStyle:
-                                                    TextStyle(fontSize: 11),
+                                                    TextStyle(fontSize: 13),
                                                 isDense: true,
                                                 contentPadding:
-                                                    EdgeInsets.all(6),
+                                                    EdgeInsets.all(8),
                                                 border: OutlineInputBorder(),
-                                                labelText: 'Cost',
+                                                labelText:
+                                                    _isHebrew ? 'עלות' : 'Cost',
                                                 labelStyle:
-                                                    TextStyle(fontSize: 10),
+                                                    TextStyle(fontSize: 13),
                                               ),
                                               keyboardType:
                                                   TextInputType.number,
@@ -1269,11 +1250,13 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                           SizedBox(width: 8),
                                           Expanded(
                                             child: TextField(
-                                              style: TextStyle(fontSize: 12),
+                                              style: TextStyle(fontSize: 14),
                                               decoration: InputDecoration(
-                                                hintText: 'Why was it changed?',
+                                                hintText: _isHebrew
+                                                    ? 'מה סיבת השינוי?'
+                                                    : 'Why was it changed?',
                                                 hintStyle: TextStyle(
-                                                    fontSize: 11,
+                                                    fontSize: 13,
                                                     color: Colors.grey),
                                                 isDense: true,
                                                 contentPadding:
@@ -1281,9 +1264,11 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                                         horizontal: 8,
                                                         vertical: 10),
                                                 border: OutlineInputBorder(),
-                                                labelText: 'Note',
+                                                labelText: _isHebrew
+                                                    ? 'הערה'
+                                                    : 'Note',
                                                 labelStyle:
-                                                    TextStyle(fontSize: 10),
+                                                    TextStyle(fontSize: 13),
                                               ),
                                               onChanged: (val) {
                                                 if (val.trim().isNotEmpty) {
@@ -1312,8 +1297,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
               ),
               actions: [
                 TextButton(
+                    style: _dlgSecondaryStyle(),
                     onPressed: () => Navigator.pop(context),
-                    child: Text('Cancel')),
+                    child: Text(_isHebrew ? 'ביטול' : 'Cancel')),
                 ElevatedButton(
                   onPressed: () async {
                     Navigator.pop(context);
@@ -1347,23 +1333,28 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                       if (response['success']) {
                         final queued = response['queued'] == true;
                         _showSuccess(queued
-                            ? 'Saved offline. Will sync when online.'
-                            : 'Game saved successfully!');
+                            ? (_isHebrew
+                                ? 'נשמר במצב לא מקוון. יסונכרן כשיהיה חיבור.'
+                                : 'Saved offline. Will sync when online.')
+                            : (_isHebrew
+                                ? 'המשחק נשמר בהצלחה!'
+                                : 'Game saved successfully!'));
                       } else {
                         _showError(response['message']);
                       }
                     } catch (e) {
-                      _showError('Error saving game: $e');
+                      _showError(_isHebrew
+                          ? 'שגיאה בשמירת המשחק: $e'
+                          : 'Error saving game: $e');
                     }
                   },
-                  child: Text('Save Game'),
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green[800]),
+                  child: Text(_isHebrew ? 'שמירת משחק' : 'Save Game'),
+                  style: _dlgPrimaryStyle(),
                 ),
               ],
             );
           },
-        );
+        ));
       },
     );
   }
@@ -1384,7 +1375,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
       if (!mounted) return;
 
       if (response['success'] != true) {
-        _showError('Failed to load session: ${response['message']}');
+        _showError(_isHebrew
+            ? 'טעינת המפגש נכשלה: ${response['message']}'
+            : 'Failed to load session: ${response['message']}');
         return;
       }
 
@@ -1405,7 +1398,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
       // Show management dialog
       showDialog(
         context: context,
-        builder: (context) => StatefulBuilder(
+        builder: (context) => _withDir(StatefulBuilder(
           builder: (context, setState) {
             final activeUsernames =
                 sessionPlayers.map((p) => p['username'].toString()).toSet();
@@ -1433,20 +1426,27 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                     game['base_cost'] = updatedGame['base_cost'];
                   }
                   await _invalidateTeamSummaryCache();
-                  _showSuccess('Game details updated');
+                  _showSuccess(_isHebrew
+                      ? 'פרטי המשחק עודכנו'
+                      : 'Game details updated');
                   setState(() {});
                 } else {
-                  _showError(updateRes['message'] ?? 'Update failed');
+                  _showError(updateRes['message'] ??
+                      (_isHebrew ? 'העדכון נכשל' : 'Update failed'));
                 }
               } catch (e) {
-                _showError('Error updating game: $e');
+                _showError(_isHebrew
+                    ? 'שגיאה בעדכון המשחק: $e'
+                    : 'Error updating game: $e');
               }
             }
 
             Future<void> addPlayerToSession() async {
               final username = addPlayerUsername;
               if (username == null || username.isEmpty) {
-                _showError('Choose a player first');
+                _showError(_isHebrew
+                    ? 'יש לבחור שחקן קודם'
+                    : 'Choose a player first');
                 return;
               }
 
@@ -1454,7 +1454,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                 setState(() {
                   isAddingPlayer = true;
                   addPlayerSaved = false;
-                  addPlayerSaveStatus = 'Saving to database...';
+                  addPlayerSaveStatus = _isHebrew
+                      ? 'שומר במסד הנתונים...'
+                      : 'Saving to database...';
                 });
                 final parsedCost = int.tryParse(addCostController.text.trim());
                 final addRes = await apiService.post(
@@ -1477,25 +1479,30 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                   setState(() {
                     isAddingPlayer = false;
                     addPlayerSaved = true;
-                    addPlayerSaveStatus =
-                        '$username saved in database and added to this game';
+                    addPlayerSaveStatus = _isHebrew
+                        ? '$username נשמר במסד הנתונים ונוסף למשחק הזה'
+                        : '$username saved in database and added to this game';
                   });
                 } else {
                   setState(() {
                     isAddingPlayer = false;
                     addPlayerSaved = false;
-                    addPlayerSaveStatus =
-                        addRes['message']?.toString() ?? 'Save failed';
+                    addPlayerSaveStatus = addRes['message']?.toString() ??
+                        (_isHebrew ? 'השמירה נכשלה' : 'Save failed');
                   });
-                  _showError(addRes['message'] ?? 'Add failed');
+                  _showError(addRes['message'] ??
+                      (_isHebrew ? 'ההוספה נכשלה' : 'Add failed'));
                 }
               } catch (e) {
                 setState(() {
                   isAddingPlayer = false;
                   addPlayerSaved = false;
-                  addPlayerSaveStatus = 'Save failed';
+                  addPlayerSaveStatus =
+                      _isHebrew ? 'השמירה נכשלה' : 'Save failed';
                 });
-                _showError('Error adding player: $e');
+                _showError(_isHebrew
+                    ? 'שגיאה בהוספת שחקן: $e'
+                    : 'Error adding player: $e');
               }
             }
 
@@ -1512,40 +1519,45 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
               final shouldSave = await showDialog<bool>(
                 context: context,
-                builder: (ctx) => AlertDialog(
-                  title: Text('Edit Player Charge'),
+                builder: (ctx) => _withDir(AlertDialog(
+                  title: _dlgTitle(Icons.edit_rounded,
+                      _isHebrew ? 'עריכת חיוב שחקן' : 'Edit Player Charge'),
                   content: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(
                         controller: costController,
                         keyboardType: TextInputType.number,
+                        style: TextStyle(fontSize: 16),
                         decoration: InputDecoration(
-                          labelText: 'Cost',
-                          border: OutlineInputBorder(),
+                          labelText: _isHebrew ? 'עלות' : 'Cost',
+                          labelStyle: TextStyle(fontSize: 16),
                         ),
                       ),
                       SizedBox(height: 12),
                       TextField(
                         controller: noteController,
+                        style: TextStyle(fontSize: 16),
                         decoration: InputDecoration(
-                          labelText: 'Note',
-                          border: OutlineInputBorder(),
+                          labelText: _isHebrew ? 'הערה' : 'Note',
+                          labelStyle: TextStyle(fontSize: 16),
                         ),
                       ),
                     ],
                   ),
                   actions: [
                     TextButton(
+                      style: _dlgSecondaryStyle(),
                       onPressed: () => Navigator.pop(ctx, false),
-                      child: Text('Cancel'),
+                      child: Text(_isHebrew ? 'ביטול' : 'Cancel'),
                     ),
                     ElevatedButton(
+                      style: _dlgPrimaryStyle(),
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: Text('Save'),
+                      child: Text(_isHebrew ? 'שמירה' : 'Save'),
                     ),
                   ],
-                ),
+                )),
               );
 
               if (shouldSave != true) return;
@@ -1553,7 +1565,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
               try {
                 final parsedCost = int.tryParse(costController.text.trim());
                 if (parsedCost == null) {
-                  _showError('Cost must be a number');
+                  _showError(_isHebrew
+                      ? 'העלות חייבת להיות מספר'
+                      : 'Cost must be a number');
                   return;
                 }
 
@@ -1570,33 +1584,45 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                     sessionPlayers[index] = updatedPlayer;
                   }
                   await _invalidateTeamSummaryCache();
-                  _showSuccess('Player charge updated');
+                  _showSuccess(_isHebrew
+                      ? 'חיוב השחקן עודכן'
+                      : 'Player charge updated');
                   setState(() {});
                 } else {
-                  _showError(updateRes['message'] ?? 'Update failed');
+                  _showError(updateRes['message'] ??
+                      (_isHebrew ? 'העדכון נכשל' : 'Update failed'));
                 }
               } catch (e) {
-                _showError('Error updating player: $e');
+                _showError(_isHebrew
+                    ? 'שגיאה בעדכון שחקן: $e'
+                    : 'Error updating player: $e');
               }
             }
 
             return AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
               title: Row(
                 children: [
-                  Icon(Icons.people, color: Colors.blue[700], size: 24),
-                  SizedBox(width: 8),
+                  Icon(Icons.people, color: AppTheme.primaryGreen, size: 26),
+                  SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Manage Session (${sessionPlayers.length})',
-                            style: TextStyle(fontSize: 18)),
+                        Text(
+                            _isHebrew
+                                ? 'ניהול מפגש (${sessionPlayers.length})'
+                                : 'Manage Session (${sessionPlayers.length})',
+                            style: TextStyle(
+                                fontSize: 21, fontWeight: FontWeight.w700)),
                         Text(gameSessionId,
-                            style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        Text('${sessionPlayers.length} charged players',
-                            style: TextStyle(fontSize: 12, color: Colors.grey)),
+                            style: TextStyle(
+                                fontSize: 14, color: AppTheme.textSecondary)),
+                        Text(
+                            _isHebrew
+                                ? '${sessionPlayers.length} שחקנים מחויבים'
+                                : '${sessionPlayers.length} charged players',
+                            style: TextStyle(
+                                fontSize: 14, color: AppTheme.textSecondary)),
                       ],
                     ),
                   ),
@@ -1609,22 +1635,25 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Game Details',
+                      Text(_isHebrew ? 'פרטי המשחק' : 'Game Details',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blue[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 8),
                       Row(
                         children: [
                           SizedBox(
-                            width: 110,
+                            width: 120,
                             child: TextField(
                               controller: baseCostController,
                               keyboardType: TextInputType.number,
+                              style: TextStyle(fontSize: 15),
                               decoration: InputDecoration(
-                                labelText: 'Base Cost',
+                                labelText:
+                                    _isHebrew ? 'עלות בסיס' : 'Base Cost',
+                                labelStyle: TextStyle(fontSize: 15),
                                 isDense: true,
-                                border: OutlineInputBorder(),
                               ),
                             ),
                           ),
@@ -1632,33 +1661,36 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                           Expanded(
                             child: TextField(
                               controller: notesController,
+                              style: TextStyle(fontSize: 15),
                               decoration: InputDecoration(
-                                labelText: 'Notes',
+                                labelText: _isHebrew ? 'הערות' : 'Notes',
+                                labelStyle: TextStyle(fontSize: 15),
                                 isDense: true,
-                                border: OutlineInputBorder(),
                               ),
                             ),
                           ),
                           SizedBox(width: 8),
                           IconButton(
-                            tooltip: 'Save details',
+                            tooltip:
+                                _isHebrew ? 'שמירת פרטים' : 'Save details',
                             onPressed: saveGameDetails,
-                            icon: Icon(Icons.save, color: Colors.green[700]),
+                            icon: Icon(Icons.save, color: AppTheme.primaryGreen),
                           ),
                         ],
                       ),
                       SizedBox(height: 16),
-                      Text('Add Player',
+                      Text(_isHebrew ? 'הוספת שחקן' : 'Add Player',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.green[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 8),
                       DropdownButtonFormField<String>(
                         value: addPlayerUsername,
                         decoration: InputDecoration(
-                          labelText: 'Player',
+                          labelText: _isHebrew ? 'שחקן' : 'Player',
+                          labelStyle: TextStyle(fontSize: 15),
                           isDense: true,
-                          border: OutlineInputBorder(),
                         ),
                         items: availablePlayers
                             .map(
@@ -1686,10 +1718,11 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                             child: TextField(
                               controller: addCostController,
                               keyboardType: TextInputType.number,
+                              style: TextStyle(fontSize: 15),
                               decoration: InputDecoration(
-                                labelText: 'Cost',
+                                labelText: _isHebrew ? 'עלות' : 'Cost',
+                                labelStyle: TextStyle(fontSize: 15),
                                 isDense: true,
-                                border: OutlineInputBorder(),
                               ),
                             ),
                           ),
@@ -1697,16 +1730,17 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                           Expanded(
                             child: TextField(
                               controller: addNoteController,
+                              style: TextStyle(fontSize: 15),
                               decoration: InputDecoration(
-                                labelText: 'Note',
+                                labelText: _isHebrew ? 'הערה' : 'Note',
+                                labelStyle: TextStyle(fontSize: 15),
                                 isDense: true,
-                                border: OutlineInputBorder(),
                               ),
                             ),
                           ),
                           SizedBox(width: 8),
                           IconButton(
-                            tooltip: 'Add player',
+                            tooltip: _isHebrew ? 'הוספת שחקן' : 'Add player',
                             onPressed:
                                 availablePlayers.isEmpty || isAddingPlayer
                                     ? null
@@ -1720,7 +1754,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                     ),
                                   )
                                 : Icon(Icons.person_add,
-                                    color: Colors.green[700]),
+                                    color: AppTheme.primaryGreen),
                           ),
                         ],
                       ),
@@ -1765,7 +1799,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                 child: Text(
                                   addPlayerSaveStatus!,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 14,
                                     fontWeight: FontWeight.w600,
                                     color: addPlayerSaved
                                         ? Colors.green[800]
@@ -1780,13 +1814,18 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                         ),
                       ],
                       SizedBox(height: 16),
-                      Text('Players',
+                      Text(_isHebrew ? 'שחקנים' : 'Players',
                           style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blueGrey[800])),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                              color: AppTheme.primaryGreen)),
                       SizedBox(height: 8),
                       if (sessionPlayers.isEmpty)
-                        Text('No players in this session')
+                        Text(
+                            _isHebrew
+                                ? 'אין שחקנים במפגש הזה'
+                                : 'No players in this session',
+                            style: TextStyle(fontSize: 15))
                       else
                         SizedBox(
                           height: 320,
@@ -1799,10 +1838,11 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                 margin: EdgeInsets.symmetric(vertical: 4),
                                 child: ListTile(
                                   leading: CircleAvatar(
-                                    backgroundColor: Colors.blue[100],
+                                    backgroundColor: AppTheme.mintTint,
                                     child: Text(
                                       player['username'][0].toUpperCase(),
-                                      style: TextStyle(color: Colors.blue[900]),
+                                      style: TextStyle(
+                                          color: AppTheme.primaryDark),
                                     ),
                                   ),
                                   title: Text(player['username'],
@@ -1812,15 +1852,19 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text('Cost: ${player['applied_cost']}₪'),
+                                      Text(_isHebrew
+                                          ? 'עלות: ${player['applied_cost']}₪'
+                                          : 'Cost: ${player['applied_cost']}₪'),
                                       if (player['adjustment_note'] != null &&
                                           player['adjustment_note']
                                               .toString()
                                               .isNotEmpty)
                                         Text(
-                                            'Note: ${player['adjustment_note']}',
+                                            _isHebrew
+                                                ? 'הערה: ${player['adjustment_note']}'
+                                                : 'Note: ${player['adjustment_note']}',
                                             style: TextStyle(
-                                                fontSize: 11,
+                                                fontSize: 13,
                                                 fontStyle: FontStyle.italic)),
                                     ],
                                   ),
@@ -1829,38 +1873,52 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                     children: [
                                       IconButton(
                                         icon: Icon(Icons.edit,
-                                            color: Colors.blue[700]),
+                                            color: AppTheme.primaryGreen),
                                         onPressed: () =>
                                             editSessionPlayer(player, idx),
                                       ),
                                       IconButton(
                                         icon: Icon(Icons.delete,
-                                            color: Colors.red),
+                                            color: AppTheme.danger),
                                         onPressed: () async {
                                           bool? confirm =
                                               await showDialog<bool>(
                                             context: context,
-                                            builder: (ctx) => AlertDialog(
-                                              title: Text('Remove Player?'),
+                                            builder: (ctx) =>
+                                                _withDir(AlertDialog(
+                                              title: _dlgTitle(
+                                                  Icons.person_remove_rounded,
+                                                  _isHebrew
+                                                      ? 'להסיר את השחקן?'
+                                                      : 'Remove Player?',
+                                                  color: AppTheme.danger),
                                               content: Text(
-                                                  'Remove ${player['username']} from this game session? This will cancel their charge.'),
+                                                  _isHebrew
+                                                      ? 'להסיר את ${player['username']} מהמפגש הזה? החיוב שלו יבוטל.'
+                                                      : 'Remove ${player['username']} from this game session? This will cancel their charge.',
+                                                  style:
+                                                      TextStyle(fontSize: 16)),
                                               actions: [
                                                 TextButton(
+                                                    style:
+                                                        _dlgSecondaryStyle(),
                                                     onPressed: () =>
                                                         Navigator.pop(
                                                             ctx, false),
-                                                    child: Text('Cancel')),
+                                                    child: Text(_isHebrew
+                                                        ? 'ביטול'
+                                                        : 'Cancel')),
                                                 ElevatedButton(
                                                   onPressed: () =>
                                                       Navigator.pop(ctx, true),
-                                                  style:
-                                                      ElevatedButton.styleFrom(
-                                                          backgroundColor:
-                                                              Colors.red),
-                                                  child: Text('Remove'),
+                                                  style: _dlgPrimaryStyle(
+                                                      color: AppTheme.danger),
+                                                  child: Text(_isHebrew
+                                                      ? 'הסרה'
+                                                      : 'Remove'),
                                                 ),
                                               ],
-                                            ),
+                                            )),
                                           );
 
                                           if (confirm == true) {
@@ -1869,8 +1927,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                                   await apiService.delete(
                                                       'finance/delete-attendance/${player['attendance_id']}');
                                               if (deleteRes['success']) {
-                                                _showSuccess(
-                                                    'Player removed from session');
+                                                _showSuccess(_isHebrew
+                                                    ? 'השחקן הוסר מהמפגש'
+                                                    : 'Player removed from session');
                                                 await _invalidateTeamSummaryCache();
                                                 setState(() {
                                                   sessionPlayers.removeAt(idx);
@@ -1880,8 +1939,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                                                     deleteRes['message']);
                                               }
                                             } catch (e) {
-                                              _showError(
-                                                  'Error removing player: $e');
+                                              _showError(_isHebrew
+                                                  ? 'שגיאה בהסרת שחקן: $e'
+                                                  : 'Error removing player: $e');
                                             }
                                           }
                                         },
@@ -1899,18 +1959,21 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
               ),
               actions: [
                 TextButton(
+                  style: _dlgSecondaryStyle(),
                   onPressed: () => Navigator.pop(context),
-                  child: Text('Close'),
+                  child: Text(_isHebrew ? 'סגור' : 'Close'),
                 ),
               ],
             );
           },
-        ),
+        )),
       );
     } catch (e) {
       Navigator.of(context).pop(); // Close loading
       if (!mounted) return;
-      _showError('Error loading session: $e');
+      _showError(_isHebrew
+          ? 'שגיאה בטעינת המפגש: $e'
+          : 'Error loading session: $e');
     }
   }
 
@@ -1932,15 +1995,14 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => _withDir(StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.cloud_off, color: Colors.orange),
-              SizedBox(width: 8),
-              Text('Pending Actions (${items.length})'),
-            ],
-          ),
+          title: _dlgTitle(
+              Icons.cloud_off,
+              _isHebrew
+                  ? 'פעולות ממתינות (${items.length})'
+                  : 'Pending Actions (${items.length})',
+              color: AppTheme.warning),
           content: SizedBox(
             width: double.maxFinite,
             height: 300,
@@ -1951,9 +2013,12 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                       children: [
                         Icon(Icons.check_circle, color: Colors.green, size: 48),
                         SizedBox(height: 8),
-                        Text('No pending actions',
+                        Text(
+                            _isHebrew
+                                ? 'אין פעולות ממתינות'
+                                : 'No pending actions',
                             style: TextStyle(fontSize: 16)),
-                        Text('All synced!',
+                        Text(_isHebrew ? 'הכול מסונכרן!' : 'All synced!',
                             style: TextStyle(color: Colors.grey)),
                       ],
                     ),
@@ -1982,7 +2047,9 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                           title:
                               Text(description, style: TextStyle(fontSize: 13)),
                           subtitle: Text(
-                            'Attempts: $attempts | ${_formatTime(createdAt)}',
+                            _isHebrew
+                                ? 'ניסיונות: $attempts | ${_formatTime(createdAt)}'
+                                : 'Attempts: $attempts | ${_formatTime(createdAt)}',
                             style: TextStyle(fontSize: 11),
                           ),
                           trailing: IconButton(
@@ -2002,54 +2069,67 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
           ),
           actions: [
             TextButton(
+              style: _dlgSecondaryStyle(),
               onPressed: () => Navigator.pop(ctx),
-              child: Text('Close'),
+              child: Text(_isHebrew ? 'סגור' : 'Close'),
             ),
             if (items.isNotEmpty) ...[
               TextButton(
+                style: _dlgSecondaryStyle(color: AppTheme.danger),
                 onPressed: () async {
                   final confirmed = await showDialog<bool>(
                     context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: Text('Clear All?'),
+                    builder: (ctx) => _withDir(AlertDialog(
+                      title: _dlgTitle(Icons.delete_sweep_rounded,
+                          _isHebrew ? 'לנקות הכול?' : 'Clear All?',
+                          color: AppTheme.danger),
                       content: Text(
-                          'Are you sure you want to delete all ${items.length} pending actions? This cannot be undone.'),
+                          _isHebrew
+                              ? 'למחוק את כל ${items.length} הפעולות הממתינות? לא ניתן לבטל פעולה זו.'
+                              : 'Are you sure you want to delete all ${items.length} pending actions? This cannot be undone.',
+                          style: TextStyle(fontSize: 16)),
                       actions: [
                         TextButton(
+                            style: _dlgSecondaryStyle(),
                             onPressed: () => Navigator.pop(ctx, false),
-                            child: Text('Cancel')),
-                        TextButton(
+                            child: Text(_isHebrew ? 'ביטול' : 'Cancel')),
+                        ElevatedButton(
+                          style: _dlgPrimaryStyle(color: AppTheme.danger),
                           onPressed: () => Navigator.pop(ctx, true),
-                          child: Text('Delete',
-                              style: TextStyle(color: Colors.red)),
+                          child: Text(_isHebrew ? 'מחיקה' : 'Delete'),
                         ),
                       ],
-                    ),
+                    )),
                   );
                   if (confirmed == true) {
                     await apiService.clearQueue();
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Queue cleared')),
+                      SnackBar(
+                          content: _snackText(
+                              _isHebrew ? 'התור נוקה' : 'Queue cleared')),
                     );
                   }
                 },
-                child: Text('Clear All', style: TextStyle(color: Colors.red)),
+                child: Text(_isHebrew ? 'ניקוי הכול' : 'Clear All'),
               ),
               ElevatedButton(
+                style: _dlgPrimaryStyle(),
                 onPressed: () async {
                   Navigator.pop(ctx);
                   await apiService.processQueue();
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Syncing...')),
+                    SnackBar(
+                        content: _snackText(
+                            _isHebrew ? 'מסנכרן...' : 'Syncing...')),
                   );
                 },
-                child: Text('Sync Now'),
+                child: Text(_isHebrew ? 'סנכרן עכשיו' : 'Sync Now'),
               ),
             ],
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -2059,20 +2139,20 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     final username = bodyMap['username'] ?? bodyMap['player_username'] ?? '';
 
     if (endpoint.contains('add-payment')) {
-      return 'Payment: ${amount != null ? "₪$amount" : ""} ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_isHebrew ? 'תשלום' : 'Payment'}: ${amount != null ? "₪$amount" : ""} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('record-game')) {
       final fee = bodyMap['game_fee'] ?? bodyMap['fee'];
-      return 'Game: ${fee != null ? "₪$fee" : ""} ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_isHebrew ? 'משחק' : 'Game'}: ${fee != null ? "₪$fee" : ""} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('delete-payment')) {
-      return 'Delete Payment ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_isHebrew ? 'מחיקת תשלום' : 'Delete Payment'} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('delete-attendance')) {
-      return 'Delete Attendance ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_isHebrew ? 'מחיקת נוכחות' : 'Delete Attendance'} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('enlist')) {
-      return 'Enlist Player ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_isHebrew ? 'רישום שחקן' : 'Enlist Player'} ${username.isNotEmpty ? "($username)" : ""}';
     }
     return '$method: $endpoint';
   }
@@ -2097,19 +2177,27 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
   @override
   Widget build(BuildContext context) {
+    final direction = _isHebrew ? TextDirection.rtl : TextDirection.ltr;
     if (accessDenied) {
-      return Scaffold(
-        body: Center(
-          child: Text('Access Denied',
-              style: TextStyle(color: Colors.red, fontSize: 24)),
+      return Directionality(
+        textDirection: direction,
+        child: Scaffold(
+          body: Center(
+            child: Text(_isHebrew ? 'הגישה נדחתה' : 'Access Denied',
+                style: TextStyle(color: AppTheme.danger, fontSize: 24)),
+          ),
         ),
       );
     }
 
-    return Scaffold(
-      body: isLoading
-          ? Center(child: CircularProgressIndicator())
-          : _buildContent(),
+    return Directionality(
+      textDirection: direction,
+      child: Scaffold(
+        backgroundColor: AppTheme.backgroundLight,
+        body: isLoading
+            ? Center(child: CircularProgressIndicator())
+            : _buildContent(),
+      ),
     );
   }
 
@@ -2140,133 +2228,22 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     });
   }
 
-  String _displayName(String username) {
-    if (username.length <= 10) return username;
-    return username.substring(0, 10);
-  }
-
   void _showFullPlayerName(String username) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Player Name'),
-        content: SelectableText(
-          username,
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Close'),
+      builder: (ctx) => Directionality(
+        textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+          title: Text(_isHebrew ? 'שם השחקן' : 'Player Name'),
+          content: SelectableText(
+            username,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPlayerCard(Map<String, dynamic> player) {
-    final username = (player['username'] ?? '').toString();
-    final isEnlisted = selectedUsernames.contains(username);
-    final role = _roleOf(username);
-    final isManager = role == 'manager';
-    final isGuest = role == 'guest';
-    final roleLabel = isManager
-        ? 'Manager'
-        : isGuest
-            ? 'Guest'
-            : 'Player';
-    final roleIcon = isManager
-        ? Icons.emoji_events
-        : isGuest
-            ? Icons.visibility_outlined
-            : Icons.sports_basketball;
-    final roleColor = isManager
-        ? Colors.amber
-        : (isGuest ? Colors.blueGrey : Colors.grey[500]);
-
-    return Card(
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: _playersFromCache
-          ? Colors.orange[50]
-          : Colors.white.withOpacity(0.95),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          children: [
-            Transform.scale(
-              scale: 0.82,
-              child: Checkbox(
-                value: isEnlisted,
-                onChanged: (val) => _toggleEnlist(username, val ?? false),
-                activeColor: Colors.green,
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-            Expanded(
-              child: Tooltip(
-                message: username,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => _showFullPlayerName(username),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(
-                      _displayName(username),
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      softWrap: false,
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (player['_pending'] == true)
-              Tooltip(
-                message: 'Saved on this device, syncing to the server',
-                child: Icon(Icons.cloud_upload_outlined,
-                    size: 14, color: Colors.orange[700]),
-              ),
-            Tooltip(
-              message: 'Role: $roleLabel (tap to cycle)',
-              child: IconButton(
-                constraints: BoxConstraints.tightFor(width: 24, height: 24),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  roleIcon,
-                  size: 16,
-                  color: roleColor,
-                ),
-                onPressed: () => _cycleRole(username),
-              ),
-            ),
-            IconButton(
-              constraints: BoxConstraints.tightFor(width: 24, height: 24),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.account_balance_wallet,
-                  size: 16, color: Colors.teal[700]),
-              onPressed: () => _showPlayerFinancials(player),
-              tooltip: 'Wallet',
-            ),
-            IconButton(
-              constraints: BoxConstraints.tightFor(width: 24, height: 24),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.edit, size: 16, color: Colors.blue),
-              onPressed: () => _editPlayer(player),
-              tooltip: 'Edit',
-            ),
-            IconButton(
-              constraints: BoxConstraints.tightFor(width: 24, height: 24),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              icon: Icon(Icons.delete, size: 16, color: Colors.red),
-              onPressed: () => _deletePlayer(username),
-              tooltip: 'Delete',
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(_isHebrew ? 'סגור' : 'Close'),
             ),
           ],
         ),
@@ -2274,31 +2251,395 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     );
   }
 
-  Widget _buildPlayersGrid() {
-    final visiblePlayers = _visiblePlayers();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const minCardWidth = 235.0;
-        int crossAxisCount = (constraints.maxWidth / minCardWidth).floor();
-        if (crossAxisCount < 1) crossAxisCount = 1;
-        if (crossAxisCount > 6) crossAxisCount = 6;
+  String _roleLabel(String role) {
+    switch (role) {
+      case 'manager':
+        return _isHebrew ? 'מנהל' : 'Manager';
+      case 'guest':
+        return _isHebrew ? 'אורח' : 'Guest';
+      default:
+        return _isHebrew ? 'שחקן' : 'Player';
+    }
+  }
 
-        return GridView.builder(
-          padding: EdgeInsets.all(12),
-          itemCount: visiblePlayers.length,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            mainAxisExtent: 74,
+  String _sortLabelLocalized() {
+    switch (_sortMode) {
+      case PlayerSortMode.nameAsc:
+        return _isHebrew ? 'א-ת' : 'A-Z';
+      case PlayerSortMode.nameDesc:
+        return _isHebrew ? 'ת-א' : 'Z-A';
+      case PlayerSortMode.enlistedFirst:
+        return _isHebrew ? 'רשומים קודם' : 'Enlisted';
+      case PlayerSortMode.notEnlistedFirst:
+        return _isHebrew ? 'לא רשומים קודם' : 'Not enlisted';
+      case PlayerSortMode.managerFirst:
+        return _isHebrew ? 'מנהלים קודם' : 'Managers';
+      case PlayerSortMode.guestFirst:
+        return _isHebrew ? 'אורחים קודם' : 'Guests';
+    }
+  }
+
+  String _roleFilterLabelLocalized() {
+    switch (_roleFilter) {
+      case PlayerRoleFilter.noGuests:
+        return _isHebrew ? 'ללא אורחים' : 'No Guests';
+      case PlayerRoleFilter.guestsOnly:
+        return _isHebrew ? 'אורחים בלבד' : 'Guests Only';
+      case PlayerRoleFilter.all:
+        return _isHebrew ? 'כל התפקידים' : 'All Roles';
+    }
+  }
+
+  /// Menu entry with a check mark on the active choice.
+  PopupMenuItem<T> _checkedMenuItem<T>(T value, String text, bool selected) {
+    return PopupMenuItem<T>(
+      value: value,
+      height: 48,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: AppTheme.textPrimary,
+              ),
+            ),
           ),
-          itemBuilder: (context, index) {
-            final player =
-                Map<String, dynamic>.from(visiblePlayers[index] as Map);
-            return _buildPlayerCard(player);
-          },
-        );
+          if (selected)
+            Icon(Icons.check, size: 20, color: AppTheme.primaryGreen),
+        ],
+      ),
+    );
+  }
+
+  /// Outlined 44px control used as the face of the sort / role menus.
+  Widget _controlFace(String label) {
+    return Container(
+      height: 44,
+      padding: EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ),
+          SizedBox(width: 4),
+          Icon(Icons.keyboard_arrow_down,
+              size: 18, color: AppTheme.textPrimary),
+        ],
+      ),
+    );
+  }
+
+  Widget _countPill(String text, {required bool filled}) {
+    return Container(
+      height: 36,
+      padding: EdgeInsets.symmetric(horizontal: 12),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: filled ? Colors.white : Colors.white.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: filled ? FontWeight.w800 : FontWeight.w600,
+          color: filled ? AppTheme.primaryGreen : Colors.white,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerRow(Map<String, dynamic> player, {required bool isLast}) {
+    final username = (player['username'] ?? '').toString();
+    final isEnlisted = selectedUsernames.contains(username);
+    final role = _roleOf(username);
+    final isManager = role == 'manager';
+    final isGuest = role == 'guest';
+    final isPending = player['_pending'] == true;
+    final roleLabel = _roleLabel(role);
+
+    final checkbox = Semantics(
+      checked: isEnlisted,
+      label: username,
+      child: InkResponse(
+        radius: 28,
+        onTap: () => _toggleEnlist(username, !isEnlisted),
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: 120),
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: isEnlisted ? AppTheme.primaryGreen : Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color:
+                      isEnlisted ? AppTheme.primaryGreen : Color(0xFF8A9A91),
+                  width: 2,
+                ),
+              ),
+              child: isEnlisted
+                  ? Icon(Icons.check, size: 18, color: Colors.white)
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final nameBlock = Expanded(
+      child: Tooltip(
+        message: username,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _showFullPlayerName(username),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  username,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                if (isPending)
+                  Row(
+                    children: [
+                      Icon(Icons.cloud_upload_outlined,
+                          size: 16, color: Colors.orange[800]),
+                      SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          _isHebrew
+                              ? 'נשמר במכשיר, מסתנכרן עם השרת'
+                              : 'Saved on this device, syncing',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 14, color: Colors.orange[800]),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final badge = (isManager || isGuest)
+        ? Container(
+            margin: EdgeInsetsDirectional.only(end: 8),
+            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+            decoration: BoxDecoration(
+              color: isManager ? Color(0xFFFFF3E0) : AppTheme.surfaceMuted,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              roleLabel,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: isManager ? Color(0xFF7A4300) : AppTheme.textSecondary,
+              ),
+            ),
+          )
+        : SizedBox.shrink();
+
+    final walletButton = Tooltip(
+      message: _isHebrew ? 'ארנק השחקן' : 'Player wallet',
+      child: Material(
+        color: AppTheme.backgroundLight,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => _showPlayerFinancials(player),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(Icons.account_balance_wallet_outlined,
+                size: 22, color: AppTheme.primaryGreen),
+          ),
+        ),
+      ),
+    );
+
+    final moreMenu = PopupMenuButton<String>(
+      tooltip: _isHebrew ? 'עוד פעולות' : 'More actions',
+      padding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      icon: Icon(Icons.more_vert, size: 24, color: AppTheme.textSecondary),
+      onSelected: (action) {
+        switch (action) {
+          case 'role':
+            _cycleRole(username);
+            break;
+          case 'edit':
+            _editPlayer(player);
+            break;
+          case 'delete':
+            _deletePlayer(username);
+            break;
+        }
       },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          value: 'role',
+          height: 48,
+          child: Row(
+            children: [
+              Icon(
+                isManager
+                    ? Icons.emoji_events
+                    : (isGuest
+                        ? Icons.visibility_outlined
+                        : Icons.sports_basketball),
+                size: 22,
+                color: AppTheme.warning,
+              ),
+              SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  _isHebrew
+                      ? 'שינוי תפקיד (כעת: $roleLabel)'
+                      : 'Change role (now: $roleLabel)',
+                  style: TextStyle(fontSize: 16),
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'edit',
+          height: 48,
+          child: Row(
+            children: [
+              Icon(Icons.edit_outlined,
+                  size: 22, color: AppTheme.primaryGreen),
+              SizedBox(width: 12),
+              Text(_isHebrew ? 'עריכה' : 'Edit',
+                  style: TextStyle(fontSize: 16)),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'delete',
+          height: 48,
+          child: Row(
+            children: [
+              Icon(Icons.delete_outline, size: 22, color: AppTheme.danger),
+              SizedBox(width: 12),
+              Text(_isHebrew ? 'מחיקה' : 'Delete',
+                  style: TextStyle(fontSize: 16, color: AppTheme.danger)),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return Container(
+      constraints: BoxConstraints(minHeight: 62),
+      padding: EdgeInsetsDirectional.only(start: 4, end: 4, top: 2, bottom: 2),
+      decoration: BoxDecoration(
+        color: _playersFromCache ? Colors.orange[50] : null,
+        border: isLast
+            ? null
+            : Border(bottom: BorderSide(color: AppTheme.surfaceMuted)),
+      ),
+      child: Row(
+        children: [
+          checkbox,
+          SizedBox(width: 6),
+          nameBlock,
+          badge,
+          walletButton,
+          moreMenu,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlayersList() {
+    final visiblePlayers = _visiblePlayers();
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 100),
+      children: [
+        if (_playersFromCache)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off, color: Colors.orange[800], size: 18),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _isHebrew
+                        ? 'מוצגים שחקנים שמורים (לא מקוון)'
+                        : 'Showing cached players (offline)',
+                    style: TextStyle(color: Colors.orange[800], fontSize: 15),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            border: Border.all(color: AppTheme.outlineSoft),
+          ),
+          child: visiblePlayers.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(
+                    child: Text(
+                      _isHebrew ? 'אין שחקנים להצגה' : 'No players to show',
+                      style: TextStyle(
+                          fontSize: 16, color: AppTheme.textSecondary),
+                    ),
+                  ),
+                )
+              : Column(
+                  children: [
+                    for (var i = 0; i < visiblePlayers.length; i++)
+                      _buildPlayerRow(
+                        Map<String, dynamic>.from(visiblePlayers[i] as Map),
+                        isLast: i == visiblePlayers.length - 1,
+                      ),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 
@@ -2306,301 +2647,266 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     final visibleCount = _visiblePlayers().length;
     final totalCount = players.length;
     final allVisibleSelected = _areAllVisibleSelected();
-    String roleFilterLabel;
-    switch (_roleFilter) {
-      case PlayerRoleFilter.noGuests:
-        roleFilterLabel = 'No Guests';
-        break;
-      case PlayerRoleFilter.guestsOnly:
-        roleFilterLabel = 'Guests Only';
-        break;
-      case PlayerRoleFilter.all:
-        roleFilterLabel = 'All Roles';
-        break;
-    }
 
-    return Container(
-      decoration: BoxDecoration(
-        image: DecorationImage(
-          image: AssetImage('assets/images/reka.webp'),
-          fit: BoxFit.cover,
-          colorFilter: ColorFilter.mode(
-              Colors.black.withOpacity(0.6), BlendMode.dstATop),
-        ),
-      ),
-      child: Column(
-        children: [
-          // SINGLE CACHE INDICATOR - only when there are pending items
-          FutureBuilder<Map<String, dynamic>>(
-            future: apiService.getQueueStats(),
-            builder: (context, snapshot) {
-              final pending = snapshot.data?['pending'] ?? 0;
-              if (pending == 0 && !_isSyncing) return SizedBox.shrink();
-              return GestureDetector(
-                onTap: _showPendingQueueDialog,
-                child: Container(
-                  width: double.infinity,
-                  color: Colors.orange[50],
-                  padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (_isSyncing) ...[
-                        BasketballSpinner(size: 16),
-                        SizedBox(width: 8),
-                        Text('Syncing...',
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.blue[800])),
-                      ] else ...[
-                        Icon(Icons.cloud_off, color: Colors.orange, size: 18),
-                        SizedBox(width: 8),
-                        Text('$pending pending (tap to view)',
-                            style: TextStyle(
-                                fontSize: 12, color: Colors.orange[800])),
+    return Stack(
+      children: [
+        AppTheme.background(),
+        Column(
+          children: [
+            // SINGLE CACHE INDICATOR - only when there are pending items
+            FutureBuilder<Map<String, dynamic>>(
+              future: apiService.getQueueStats(),
+              builder: (context, snapshot) {
+                final pending = snapshot.data?['pending'] ?? 0;
+                if (pending == 0 && !_isSyncing) return SizedBox.shrink();
+                return GestureDetector(
+                  onTap: _showPendingQueueDialog,
+                  child: Container(
+                    width: double.infinity,
+                    color: Colors.orange[50],
+                    constraints: BoxConstraints(minHeight: 44),
+                    padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_isSyncing) ...[
+                          BasketballSpinner(size: 18),
+                          SizedBox(width: 8),
+                          Text(_isHebrew ? 'מסנכרן...' : 'Syncing...',
+                              style: TextStyle(
+                                  fontSize: 15, color: Colors.blue[800])),
+                        ] else ...[
+                          Icon(Icons.cloud_off, color: Colors.orange, size: 20),
+                          SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              _isHebrew
+                                  ? '$pending ממתינים (לחץ לצפייה)'
+                                  : '$pending pending (tap to view)',
+                              style: TextStyle(
+                                  fontSize: 15, color: Colors.orange[800]),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-          // TOP BAR
-          Container(
-            padding: EdgeInsets.all(16),
-            color: Colors.green[700]?.withOpacity(0.9),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isNarrow = constraints.maxWidth < 980;
-                final sortButtonLabel = isNarrow ? 'Sort' : _sortLabel();
-                final filterButtonLabel = isNarrow ? 'Role' : roleFilterLabel;
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        Container(
-                          padding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20)),
-                          child: Text('Playing: ${selectedUsernames.length}',
-                              style: TextStyle(
-                                  color: Colors.green[800],
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                        Container(
-                          padding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                              color: Colors.amber[600],
-                              borderRadius: BorderRadius.circular(20)),
-                          child: Text('Show: $visibleCount/$totalCount',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        PopupMenuButton<PlayerSortMode>(
-                          tooltip: 'Sort Players',
-                          onSelected: (mode) {
-                            setState(() {
-                              _sortMode = mode;
-                              _sortPlayersInternal();
-                            });
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: PlayerSortMode.nameAsc,
-                              child: Text('Name A-Z'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerSortMode.nameDesc,
-                              child: Text('Name Z-A'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerSortMode.enlistedFirst,
-                              child: Text('Enlisted First'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerSortMode.notEnlistedFirst,
-                              child: Text('Not Enlisted First'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerSortMode.managerFirst,
-                              child: Text('Managers First'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerSortMode.guestFirst,
-                              child: Text('Guests First'),
-                            ),
-                          ],
-                          child: Container(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.white54),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.sort, color: Colors.white, size: 18),
-                                SizedBox(width: 6),
-                                Text(
-                                  sortButtonLabel,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                SizedBox(width: 4),
-                                Icon(Icons.arrow_drop_down,
-                                    color: Colors.white),
-                              ],
-                            ),
-                          ),
-                        ),
-                        PopupMenuButton<PlayerRoleFilter>(
-                          tooltip: 'Role Filter',
-                          onSelected: (mode) {
-                            setState(() {
-                              _roleFilter = mode;
-                            });
-                          },
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(
-                              value: PlayerRoleFilter.all,
-                              child: Text('All Roles'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerRoleFilter.noGuests,
-                              child: Text('Hide Guests'),
-                            ),
-                            PopupMenuItem(
-                              value: PlayerRoleFilter.guestsOnly,
-                              child: Text('Guests Only'),
-                            ),
-                          ],
-                          child: Container(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.white54),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.filter_alt_outlined,
-                                    color: Colors.white, size: 18),
-                                SizedBox(width: 6),
-                                Text(
-                                  filterButtonLabel,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                SizedBox(width: 4),
-                                Icon(Icons.arrow_drop_down,
-                                    color: Colors.white),
-                              ],
-                            ),
-                          ),
-                        ),
-                        ElevatedButton.icon(
-                          onPressed: _toggleSelectAllVisible,
-                          icon: Icon(
-                            allVisibleSelected
-                                ? Icons.deselect_outlined
-                                : Icons.select_all,
-                          ),
-                          label: Text(allVisibleSelected
-                              ? 'Deselect All'
-                              : 'Select All'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.teal[700],
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
-                        ElevatedButton.icon(
-                          onPressed: _addPlayer,
-                          icon: Icon(Icons.person_add),
-                          label: Text('Add Player'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.deepPurple[700],
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
-                        ElevatedButton.icon(
-                          onPressed: _showSaveGameDialog,
-                          icon: Icon(Icons.save_alt),
-                          label: Text('Save Game'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.blue[800],
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
-                        ElevatedButton.icon(
-                          onPressed: handleEnlistUsers,
-                          icon: Icon(Icons.check),
-                          label: Text('Update'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: Colors.green[800],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 );
               },
             ),
-          ),
-          // PLAYERS LIST
-          Expanded(
-            child: isLoading
-                ? Center(child: CircularProgressIndicator())
-                : Column(
-                    children: [
-                      if (_playersFromCache)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16.0, vertical: 6),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            children: [
-                              Icon(Icons.cloud_off,
-                                  color: Colors.orange[700], size: 16),
-                              SizedBox(width: 6),
-                              Text('Showing cached players (offline)',
-                                  style: TextStyle(
-                                      color: Colors.orange[700], fontSize: 12)),
-                            ],
+            // HEADER STRIP: counts + add player
+            Container(
+              width: double.infinity,
+              color: AppTheme.appBarGreen,
+              padding: EdgeInsetsDirectional.fromSTEB(16, 0, 8, 10),
+              child: Row(
+                children: [
+                  _countPill(
+                    _isHebrew
+                        ? 'משחקים: ${selectedUsernames.length}'
+                        : 'Playing: ${selectedUsernames.length}',
+                    filled: true,
+                  ),
+                  SizedBox(width: 8),
+                  _countPill(
+                    _isHebrew
+                        ? 'מוצגים $visibleCount/$totalCount'
+                        : 'Show: $visibleCount/$totalCount',
+                    filled: false,
+                  ),
+                  Spacer(),
+                  IconButton(
+                    tooltip: _isHebrew ? 'הוספת שחקן' : 'Add Player',
+                    onPressed: _addPlayer,
+                    icon: Icon(Icons.person_add_alt_1,
+                        color: Colors.white, size: 26),
+                  ),
+                ],
+              ),
+            ),
+            // CONTROLS: sort, role filter, select all
+            Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: PopupMenuButton<PlayerSortMode>(
+                      tooltip: _isHebrew ? 'מיון שחקנים' : 'Sort Players',
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16)),
+                      onSelected: (mode) {
+                        setState(() {
+                          _sortMode = mode;
+                          _sortPlayersInternal();
+                        });
+                      },
+                      itemBuilder: (context) => [
+                        _checkedMenuItem(
+                            PlayerSortMode.nameAsc,
+                            _isHebrew ? 'שם א-ת' : 'Name A-Z',
+                            _sortMode == PlayerSortMode.nameAsc),
+                        _checkedMenuItem(
+                            PlayerSortMode.nameDesc,
+                            _isHebrew ? 'שם ת-א' : 'Name Z-A',
+                            _sortMode == PlayerSortMode.nameDesc),
+                        _checkedMenuItem(
+                            PlayerSortMode.enlistedFirst,
+                            _isHebrew ? 'רשומים קודם' : 'Enlisted First',
+                            _sortMode == PlayerSortMode.enlistedFirst),
+                        _checkedMenuItem(
+                            PlayerSortMode.notEnlistedFirst,
+                            _isHebrew
+                                ? 'לא רשומים קודם'
+                                : 'Not Enlisted First',
+                            _sortMode == PlayerSortMode.notEnlistedFirst),
+                        _checkedMenuItem(
+                            PlayerSortMode.managerFirst,
+                            _isHebrew ? 'מנהלים קודם' : 'Managers First',
+                            _sortMode == PlayerSortMode.managerFirst),
+                        _checkedMenuItem(
+                            PlayerSortMode.guestFirst,
+                            _isHebrew ? 'אורחים קודם' : 'Guests First',
+                            _sortMode == PlayerSortMode.guestFirst),
+                      ],
+                      child: _controlFace(
+                        (_isHebrew ? 'מיון: ' : 'Sort: ') +
+                            _sortLabelLocalized(),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: PopupMenuButton<PlayerRoleFilter>(
+                      tooltip: _isHebrew ? 'סינון לפי תפקיד' : 'Role Filter',
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16)),
+                      onSelected: (mode) {
+                        setState(() {
+                          _roleFilter = mode;
+                        });
+                      },
+                      itemBuilder: (context) => [
+                        _checkedMenuItem(
+                            PlayerRoleFilter.all,
+                            _isHebrew ? 'כל התפקידים' : 'All Roles',
+                            _roleFilter == PlayerRoleFilter.all),
+                        _checkedMenuItem(
+                            PlayerRoleFilter.noGuests,
+                            _isHebrew ? 'ללא אורחים' : 'Hide Guests',
+                            _roleFilter == PlayerRoleFilter.noGuests),
+                        _checkedMenuItem(
+                            PlayerRoleFilter.guestsOnly,
+                            _isHebrew ? 'אורחים בלבד' : 'Guests Only',
+                            _roleFilter == PlayerRoleFilter.guestsOnly),
+                      ],
+                      child: _controlFace(_roleFilterLabelLocalized()),
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Material(
+                    color: AppTheme.mintTint,
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _toggleSelectAllVisible,
+                      child: Container(
+                        height: 44,
+                        padding: EdgeInsets.symmetric(horizontal: 14),
+                        alignment: Alignment.center,
+                        child: Text(
+                          allVisibleSelected
+                              ? (_isHebrew ? 'בטל הכל' : 'Deselect All')
+                              : (_isHebrew ? 'בחר הכל' : 'Select All'),
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryDark,
                           ),
                         ),
-                      Expanded(
-                        child: _buildPlayersGrid(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // PLAYERS LIST
+            Expanded(
+              child: isLoading
+                  ? Center(child: CircularProgressIndicator())
+                  : _buildPlayersList(),
+            ),
+          ],
+        ),
+        // PINNED ACTIONS
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 16,
+          child: Row(
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Color(0xFF0C3D26).withOpacity(0.25),
+                        blurRadius: 20,
+                        offset: Offset(0, 8),
                       ),
                     ],
                   ),
+                  child: ElevatedButton(
+                    onPressed: _showSaveGameDialog,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryGreen,
+                      foregroundColor: Colors.white,
+                      minimumSize: Size(64, 56),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18)),
+                      textStyle:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                    child: Text(
+                      _isHebrew
+                          ? 'שמור משחק (${selectedUsernames.length})'
+                          : 'Save Game (${selectedUsernames.length})',
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: 10),
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0xFF0C3D26).withOpacity(0.12),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ElevatedButton(
+                  onPressed: handleEnlistUsers,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: AppTheme.primaryGreen,
+                    minimumSize: Size(64, 56),
+                    padding: EdgeInsets.symmetric(horizontal: 18),
+                    side: BorderSide(color: AppTheme.outlineSoft),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18)),
+                    textStyle:
+                        TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                  child: Text(_isHebrew ? 'עדכון' : 'Update'),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -2650,6 +2956,7 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
   String? _lastPaymentMessage;
   String? _lastPaymentAtIso;
   bool _isDeletingRecord = false;
+  bool _isHebrew = false;
 
   // Filter State: 'all', 'games', 'payments'
   String _filter = 'all';
@@ -2662,10 +2969,18 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
   @override
   void initState() {
     super.initState();
+    _loadLanguage();
     _startSyncListener();
     _loadLastPaymentDebug();
     _initLiveUpdates();
     _fetchData();
+  }
+
+  Future<void> _loadLanguage() async {
+    final prefs = await SharedPreferences.getInstance();
+    final isHebrew = prefs.getBool('isHebrew') ?? false;
+    if (!mounted) return;
+    setState(() => _isHebrew = isHebrew);
   }
 
   String get _lastPaymentDebugKey =>
@@ -2814,16 +3129,26 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     String message;
 
     if (emailStatus == 'sent') {
-      message = 'Payment saved in database. Confirmation email sent.';
+      message = _isHebrew
+          ? 'התשלום נשמר במסד הנתונים. אימייל אישור נשלח.'
+          : 'Payment saved in database. Confirmation email sent.';
     } else if (emailStatus == 'skipped') {
-      message = 'Payment saved in database. Confirmation email skipped.';
+      message = _isHebrew
+          ? 'התשלום נשמר במסד הנתונים. אימייל האישור דולג.'
+          : 'Payment saved in database. Confirmation email skipped.';
       if (emailReason != null && emailReason.isNotEmpty) {
-        message = '$message Reason: $emailReason.';
+        message = _isHebrew
+            ? '$message סיבה: $emailReason.'
+            : '$message Reason: $emailReason.';
       }
     } else if (emailStatus == 'failed') {
-      message = 'Payment saved in database. Confirmation email failed.';
+      message = _isHebrew
+          ? 'התשלום נשמר במסד הנתונים. שליחת אימייל האישור נכשלה.'
+          : 'Payment saved in database. Confirmation email failed.';
     } else {
-      message = 'Payment saved in database. Email status: $emailStatus.';
+      message = _isHebrew
+          ? 'התשלום נשמר במסד הנתונים. סטטוס אימייל: $emailStatus.'
+          : 'Payment saved in database. Email status: $emailStatus.';
     }
 
     _persistLastPaymentDebug(
@@ -2837,7 +3162,7 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: _snackText(message),
         backgroundColor:
             emailStatus == 'sent' ? Colors.green : Colors.orange[700],
       ),
@@ -2944,14 +3269,17 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     final amount = int.tryParse(amountController.text.trim());
     if (amount == null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Enter the amount as a whole number'),
+          content: _snackText(_isHebrew
+              ? 'יש להזין סכום במספר שלם'
+              : 'Enter the amount as a whole number'),
           backgroundColor: Colors.red));
       return;
     }
     setState(() {
       _isSubmittingPayment = true;
       _lastPaymentStatus = 'saving';
-      _lastPaymentMessage = 'Saving payment...';
+      _lastPaymentMessage =
+          _isHebrew ? 'שומר תשלום...' : 'Saving payment...';
       _lastPaymentTraceId = null;
       _lastPaymentEmailStatus = null;
       _lastPaymentAtIso = DateTime.now().toIso8601String();
@@ -2975,14 +3303,18 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
       notesController.clear();
       await _persistLastPaymentDebug(
         status: 'queued',
-        message: 'Saved on this device, syncing to the server',
+        message: _isHebrew
+            ? 'נשמר במכשיר, מסתנכרן עם השרת'
+            : 'Saved on this device, syncing to the server',
         queued: true,
       );
       await _reapplyPending();
       await _loadQueueStats();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Payment saved. Syncing to the server in the background.'),
+          content: _snackText(_isHebrew
+              ? 'התשלום נשמר. הסנכרון לשרת מתבצע ברקע.'
+              : 'Payment saved. Syncing to the server in the background.'),
           backgroundColor: Colors.green));
     } catch (e) {
       await _persistLastPaymentDebug(
@@ -2991,7 +3323,9 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
         queued: false,
       );
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+          SnackBar(
+              content: _snackText(_isHebrew ? 'שגיאה: $e' : 'Error: $e'),
+              backgroundColor: Colors.red));
     } finally {
       if (mounted) setState(() => _isSubmittingPayment = false);
     }
@@ -3004,20 +3338,56 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     // Confirm
     bool? confirm = await showDialog(
         context: context,
-        builder: (ctx) => AlertDialog(
-                title: Text('Delete Record?'),
+        builder: (ctx) => Directionality(
+            textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+            child: AlertDialog(
+                title: Row(children: [
+                  Container(
+                    padding: EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.danger.withOpacity(0.10),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.delete_outline_rounded,
+                        color: AppTheme.danger, size: 26),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                        _isHebrew ? 'למחוק את הרשומה?' : 'Delete Record?',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 21)),
+                  ),
+                ]),
                 content: Text(
-                    'Are you sure you want to delete this $type? This affects the balance.'),
+                    _isHebrew
+                        ? 'למחוק את ${type == 'payment' ? 'התשלום' : 'חיוב המשחק'}? הדבר ישפיע על היתרה.'
+                        : 'Are you sure you want to delete this $type? This affects the balance.',
+                    style: TextStyle(fontSize: 16)),
                 actions: [
                   TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.textSecondary,
+                        minimumSize: Size(88, 52),
+                        textStyle:
+                            TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
                       onPressed: () => Navigator.pop(ctx, false),
-                      child: Text('Cancel')),
+                      child: Text(_isHebrew ? 'ביטול' : 'Cancel')),
                   ElevatedButton(
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: Text('Delete'),
-                      style:
-                          ElevatedButton.styleFrom(backgroundColor: Colors.red))
-                ]));
+                      child: Text(_isHebrew ? 'מחיקה' : 'Delete'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.danger,
+                        foregroundColor: Colors.white,
+                        minimumSize: Size(110, 52),
+                        padding: EdgeInsets.symmetric(horizontal: 24),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                        textStyle:
+                            TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      ))
+                ])));
 
     if (confirm != true) return;
 
@@ -3026,9 +3396,13 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
       final removed = await widget.apiService.removeFromQueue(queueId);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(removed
-              ? 'Pending payment cancelled'
-              : 'This payment is being sent to the server right now. Try again in a moment.'),
+          content: _snackText(removed
+              ? (_isHebrew
+                  ? 'התשלום הממתין בוטל'
+                  : 'Pending payment cancelled')
+              : (_isHebrew
+                  ? 'התשלום נשלח כעת לשרת. אפשר לנסות שוב בעוד רגע.'
+                  : 'This payment is being sent to the server right now. Try again in a moment.')),
           backgroundColor: removed ? Colors.green : Colors.orange));
       return;
     }
@@ -3039,8 +3413,8 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
         _isDeletingRecord = true;
         _lastPaymentStatus = 'deleting';
         _lastPaymentMessage = type == 'payment'
-            ? 'Deleting payment...'
-            : 'Deleting game charge...';
+            ? (_isHebrew ? 'מוחק תשלום...' : 'Deleting payment...')
+            : (_isHebrew ? 'מוחק חיוב משחק...' : 'Deleting game charge...');
         _lastPaymentTraceId = null;
         _lastPaymentEmailStatus = null;
         _lastPaymentAtIso = DateTime.now().toIso8601String();
@@ -3054,16 +3428,22 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           meta: {'username': widget.username});
       await _persistLastPaymentDebug(
         status: 'queued',
-        message: 'Delete saved on this device, syncing to the server',
+        message: _isHebrew
+            ? 'המחיקה נשמרה במכשיר, מסתנכרנת עם השרת'
+            : 'Delete saved on this device, syncing to the server',
         queued: true,
       );
       await _reapplyPending();
       await _loadQueueStats();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(type == 'payment'
-              ? 'Payment deleted. Syncing to the server in the background.'
-              : 'Game charge deleted. Syncing to the server in the background.'),
+          content: _snackText(type == 'payment'
+              ? (_isHebrew
+                  ? 'התשלום נמחק. הסנכרון לשרת מתבצע ברקע.'
+                  : 'Payment deleted. Syncing to the server in the background.')
+              : (_isHebrew
+                  ? 'חיוב המשחק נמחק. הסנכרון לשרת מתבצע ברקע.'
+                  : 'Game charge deleted. Syncing to the server in the background.')),
           backgroundColor: Colors.green));
     } catch (e) {
       await _persistLastPaymentDebug(
@@ -3072,7 +3452,8 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
         queued: false,
       );
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error: $e')));
+          .showSnackBar(SnackBar(
+              content: _snackText(_isHebrew ? 'שגיאה: $e' : 'Error: $e')));
     } finally {
       if (mounted) {
         setState(() => _isDeletingRecord = false);
@@ -3080,10 +3461,32 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     }
   }
 
+  Widget _snackText(String message) => Directionality(
+        textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+        child: Text(message),
+      );
+
+  String _paymentMethodLabel(String method) {
+    switch (method) {
+      case 'bit':
+        return _isHebrew ? 'ביט' : 'BIT';
+      case 'cash':
+        return _isHebrew ? 'מזומן' : 'CASH';
+      case 'paybox':
+        return _isHebrew ? 'פייבוקס' : 'PAYBOX';
+      case 'other':
+        return _isHebrew ? 'אחר' : 'OTHER';
+      default:
+        return method.toUpperCase();
+    }
+  }
+
   String _formatDate(String isoString) {
     try {
       DateTime d = DateTime.parse(isoString);
-      List<String> days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      List<String> days = _isHebrew
+          ? ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳']
+          : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
       return "${days[d.weekday - 1]}, ${d.day}/${d.month}/${d.year}";
     } catch (e) {
       return isoString;
@@ -3092,15 +3495,26 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
 
   @override
   Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+      child: _buildDialogBody(context),
+    );
+  }
+
+  Widget _buildDialogBody(BuildContext context) {
     if (loading && data == null)
       return AlertDialog(
           content: SizedBox(
               height: 100, child: Center(child: CircularProgressIndicator())));
     if (errorMessage.isNotEmpty && data == null)
-      return AlertDialog(content: Text('Error: $errorMessage'), actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context), child: Text('Close'))
-      ]);
+      return AlertDialog(
+          content: Text(
+              _isHebrew ? 'שגיאה: $errorMessage' : 'Error: $errorMessage'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(_isHebrew ? 'סגור' : 'Close'))
+          ]);
 
     final financialData = data!;
     final balance = financialData['balance'] ?? 0;
@@ -3118,7 +3532,9 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           'type': 'game',
           'date': g['date'],
           'amount': -1 * ((g['applied_cost'] as num?) ?? 0),
-          'desc': 'Game (${g['notes'] ?? ''})',
+          'desc': _isHebrew
+              ? 'משחק (${g['notes'] ?? ''})'
+              : 'Game (${g['notes'] ?? ''})',
           'id': g['attendance_id'] // Ensure ID available
         });
       }
@@ -3129,7 +3545,9 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
           'type': 'payment',
           'date': p['date'],
           'amount': p['amount'],
-          'desc': 'Payment (${p['method']})',
+          'desc': _isHebrew
+              ? 'תשלום (${p['method']})'
+              : 'Payment (${p['method']})',
           'id': p['payment_id'],
           // Set for payments saved on this device but not on the server yet.
           'queue_id': p['_queue_id'],
@@ -3142,31 +3560,58 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     displayedList.sort((a, b) =>
         DateTime.parse(b['date']).compareTo(DateTime.parse(a['date'])));
 
+    final balanceNum = balance as num;
+    final balanceColor =
+        balanceNum >= 0 ? AppTheme.primaryGreen : AppTheme.danger;
+    final busy = _isSubmittingPayment || _isDeletingRecord;
+
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Row(
-          children: [
-            Text('${widget.username} Wallet'),
-            if (_isRefreshingData) ...[
-              SizedBox(width: 8),
-              SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
+      backgroundColor: Colors.white,
+      insetPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+      titlePadding: EdgeInsets.fromLTRB(20, 20, 20, 8),
+      contentPadding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+      actionsPadding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+      title: Row(children: [
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  _isHebrew
+                      ? 'הארנק של ${widget.username}'
+                      : '${widget.username} Wallet',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
               ),
+              if (_isRefreshingData) ...[
+                SizedBox(width: 8),
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
+        SizedBox(width: 8),
         Container(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
-                color: balance >= 0 ? Colors.green[100] : Colors.red[100],
+                color: balanceNum >= 0 ? AppTheme.mintTint : Color(0xFFFDECEA),
                 borderRadius: BorderRadius.circular(20)),
-            child: Text('${balance >= 0 ? '+' : ''}$balance ₪',
+            child: Text('${balanceNum >= 0 ? '+' : ''}$balance ₪',
                 style: TextStyle(
-                    color: balance >= 0 ? Colors.green[800] : Colors.red[800],
-                    fontWeight: FontWeight.bold)))
+                    color: balanceColor,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800)))
       ]),
       content: Container(
         width: double.maxFinite,
@@ -3176,19 +3621,26 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
             if (fromCache)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8.0),
-                child: Text('Showing cached data (offline)',
-                    style: TextStyle(color: Colors.orange[700], fontSize: 12)),
+                child: Text(
+                    _isHebrew
+                        ? 'מוצגים נתונים שמורים (לא מקוון)'
+                        : 'Showing cached data (offline)',
+                    style: TextStyle(color: Colors.orange[800], fontSize: 15)),
               ),
             _buildQueueInfo(),
             // FILTER BUTTONS
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _buildFilterBtn('all', 'All'),
+                Expanded(
+                    child: _buildFilterBtn('all', _isHebrew ? 'הכל' : 'All')),
                 SizedBox(width: 8),
-                _buildFilterBtn('games', 'Games'),
+                Expanded(
+                    child: _buildFilterBtn(
+                        'games', _isHebrew ? 'משחקים' : 'Games')),
                 SizedBox(width: 8),
-                _buildFilterBtn('payments', 'Payments'),
+                Expanded(
+                    child: _buildFilterBtn(
+                        'payments', _isHebrew ? 'תשלומים' : 'Payments')),
               ],
             ),
             SizedBox(height: 12),
@@ -3197,186 +3649,270 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
             Expanded(
                 child: displayedList.isEmpty
                     ? Center(
-                        child: Text('No history found',
-                            style: TextStyle(color: Colors.grey)))
-                    : ListView.builder(
-                        itemCount: displayedList.length,
-                        itemBuilder: (ctx, idx) {
-                          final item = displayedList[idx];
-                          bool isPayment = item['type'] == 'payment';
-                          return Card(
-                            margin: EdgeInsets.symmetric(vertical: 4),
-                            color: fromCache ? Colors.orange[50] : null,
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(
-                                isPayment
-                                    ? Icons.payment
-                                    : Icons.sports_basketball,
-                                color: isPayment ? Colors.blue : Colors.orange,
-                              ),
-                              title: Text(item['desc']),
-                              subtitle: Text(item['pending'] == true
-                                  ? '${_formatDate(item['date'])} · syncing to server'
-                                  : _formatDate(item['date'])),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                      '${item['amount'] > 0 ? '+' : ''}${item['amount']}',
-                                      style: TextStyle(
-                                          color: item['amount'] >= 0
-                                              ? Colors.green
-                                              : Colors.red,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16)),
-                                  SizedBox(width: 8),
-                                  // DELETE BUTTON
-                                  IconButton(
-                                    icon: Icon(Icons.delete_outline,
-                                        size: 20, color: Colors.grey),
-                                    onPressed: _isSubmittingPayment ||
-                                            _isDeletingRecord
-                                        ? null
-                                        : () => _deleteInfo(item),
-                                  )
-                                ],
-                              ),
-                            ),
-                          );
-                        })),
-
-            Divider(),
-
-            // ADD PAYMENT
-            ExpansionTile(
-              title: Text('Add Payment',
-                  style: TextStyle(
-                      color: Colors.blue[800], fontWeight: FontWeight.bold)),
-              children: [
-                Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Column(
-                    children: [
-                      Row(children: [
-                        Expanded(
-                            child: TextField(
-                                enabled:
-                                    !_isSubmittingPayment && !_isDeletingRecord,
-                                controller: amountController,
-                                keyboardType: TextInputType.number,
-                                decoration: InputDecoration(
-                                    labelText: 'Amount',
-                                    prefixIcon: Icon(Icons.attach_money)))),
-                        SizedBox(width: 8),
-                        DropdownButton<String>(
-                            value: paymentMethod,
-                            items: ['bit', 'cash', 'paybox', 'other']
-                                .map((e) => DropdownMenuItem(
-                                    value: e, child: Text(e.toUpperCase())))
-                                .toList(),
-                            onChanged: _isSubmittingPayment || _isDeletingRecord
-                                ? null
-                                : (v) => setState(() => paymentMethod = v!))
-                      ]),
-                      TextField(
-                          enabled: !_isSubmittingPayment && !_isDeletingRecord,
-                          controller: notesController,
-                          decoration:
-                              InputDecoration(labelText: 'Notes (Optional)')),
-                      SizedBox(height: 8),
-                      ElevatedButton(
-                          onPressed: _isSubmittingPayment || _isDeletingRecord
-                              ? null
-                              : _addPayment,
-                          child: _isSubmittingPayment
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
+                        child: Text(
+                            _isHebrew ? 'לא נמצאה היסטוריה' : 'No history found',
+                            style: TextStyle(
+                                fontSize: 16, color: AppTheme.textSecondary)))
+                    : Container(
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: fromCache ? Colors.orange[50] : Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppTheme.outlineSoft),
+                        ),
+                        child: ListView.separated(
+                            padding: EdgeInsets.zero,
+                            itemCount: displayedList.length,
+                            separatorBuilder: (_, __) => Divider(
+                                height: 1, color: AppTheme.surfaceMuted),
+                            itemBuilder: (ctx, idx) {
+                              final item = displayedList[idx];
+                              bool isPayment = item['type'] == 'payment';
+                              final positive = item['amount'] >= 0;
+                              return Padding(
+                                padding: EdgeInsetsDirectional.only(
+                                    start: 12, end: 4, top: 6, bottom: 6),
+                                child: Row(
                                   children: [
-                                    SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        color: isPayment
+                                            ? AppTheme.mintTint
+                                            : Color(0xFFFFF3E0),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        isPayment
+                                            ? Icons.payments_outlined
+                                            : Icons.sports_basketball,
+                                        size: 22,
+                                        color: isPayment
+                                            ? AppTheme.primaryGreen
+                                            : AppTheme.warning,
                                       ),
                                     ),
-                                    SizedBox(width: 8),
-                                    Text('Saving Payment...'),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(item['desc'],
+                                              style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      AppTheme.textPrimary)),
+                                          Text(
+                                              item['pending'] == true
+                                                  ? '${_formatDate(item['date'])} · ${_isHebrew ? 'מסתנכרן עם השרת' : 'syncing to server'}'
+                                                  : _formatDate(item['date']),
+                                              style: TextStyle(
+                                                  fontSize: 14,
+                                                  color:
+                                                      AppTheme.textSecondary)),
+                                        ],
+                                      ),
+                                    ),
+                                    Text(
+                                        '${item['amount'] > 0 ? '+' : ''}${item['amount']}',
+                                        textDirection: TextDirection.ltr,
+                                        style: TextStyle(
+                                            color: positive
+                                                ? AppTheme.primaryGreen
+                                                : AppTheme.danger,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 17)),
+                                    // DELETE BUTTON
+                                    IconButton(
+                                      tooltip: _isHebrew ? 'מחיקה' : 'Delete',
+                                      icon: Icon(Icons.delete_outline,
+                                          size: 24,
+                                          color: AppTheme.textSecondary),
+                                      onPressed: busy
+                                          ? null
+                                          : () => _deleteInfo(item),
+                                    )
                                   ],
-                                )
-                              : Text('Submit Payment'),
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.blue[800])),
-                      if (_lastPaymentStatus != null) ...[
+                                ),
+                              );
+                            }))),
+
+            SizedBox(height: 8),
+
+            // ADD PAYMENT
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.symmetric(horizontal: 4),
+                shape: Border(),
+                collapsedShape: Border(),
+                title: Text(_isHebrew ? 'הוספת תשלום' : 'Add Payment',
+                    style: TextStyle(
+                        color: AppTheme.primaryGreen,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700)),
+                children: [
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      children: [
+                        Row(children: [
+                          Expanded(
+                              child: TextField(
+                                  enabled: !busy,
+                                  controller: amountController,
+                                  keyboardType: TextInputType.number,
+                                  style: TextStyle(fontSize: 17),
+                                  decoration: InputDecoration(
+                                      labelText: _isHebrew ? 'סכום' : 'Amount',
+                                      prefixIcon: Icon(Icons.attach_money)))),
+                          SizedBox(width: 8),
+                          DropdownButton<String>(
+                              value: paymentMethod,
+                              borderRadius: BorderRadius.circular(16),
+                              style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary),
+                              items: ['bit', 'cash', 'paybox', 'other']
+                                  .map((e) => DropdownMenuItem(
+                                      value: e, child: Text(_paymentMethodLabel(e))))
+                                  .toList(),
+                              onChanged: busy
+                                  ? null
+                                  : (v) => setState(() => paymentMethod = v!))
+                        ]),
                         SizedBox(height: 10),
-                        _buildLastPaymentDebugCard(),
+                        TextField(
+                            enabled: !busy,
+                            controller: notesController,
+                            style: TextStyle(fontSize: 17),
+                            decoration: InputDecoration(
+                                labelText: _isHebrew
+                                    ? 'הערות (לא חובה)'
+                                    : 'Notes (Optional)')),
+                        SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                              onPressed: busy ? null : _addPayment,
+                              child: _isSubmittingPayment
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text(_isHebrew
+                                            ? 'שומר תשלום...'
+                                            : 'Saving Payment...'),
+                                      ],
+                                    )
+                                  : Text(_isHebrew
+                                      ? 'שמירת תשלום'
+                                      : 'Submit Payment')),
+                        ),
+                        if (_lastPaymentStatus != null) ...[
+                          SizedBox(height: 10),
+                          _buildLastPaymentDebugCard(),
+                        ],
                       ],
-                    ],
-                  ),
-                )
-              ],
+                    ),
+                  )
+                ],
+              ),
             )
           ],
         ),
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: Text('Close'))
+            onPressed: () => Navigator.pop(context),
+            child: Text(_isHebrew ? 'סגור' : 'Close',
+                style: TextStyle(fontSize: 17)))
       ],
     );
   }
 
   Widget _buildFilterBtn(String mode, String label) {
     bool active = _filter == mode;
-    return InkWell(
-      onTap: () => setState(() => _filter = mode),
-      child: Container(
-          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-              color: active ? Colors.blue[100] : Colors.grey[200],
-              borderRadius: BorderRadius.circular(15),
-              border: active ? Border.all(color: Colors.blue) : null),
-          child: Text(label,
-              style: TextStyle(
-                  color: active ? Colors.blue[800] : Colors.black87,
-                  fontWeight: active ? FontWeight.bold : FontWeight.normal))),
+    return Material(
+      color: active ? AppTheme.primaryGreen : AppTheme.surfaceMuted,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() => _filter = mode),
+        child: Container(
+            height: 44,
+            alignment: Alignment.center,
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 16,
+                    color: active ? Colors.white : AppTheme.textPrimary,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600))),
+      ),
     );
   }
 
   Widget _buildQueueInfo() {
     final queueInfo = lastSyncedAt != null
-        ? 'Queue synced: $lastSyncedCount at ${_fmtDateTime(lastSyncedAt)}'
-        : 'Queue not synced yet';
+        ? (_isHebrew
+            ? 'תור סונכרן: $lastSyncedCount ב-${_fmtDateTime(lastSyncedAt)}'
+            : 'Queue synced: $lastSyncedCount at ${_fmtDateTime(lastSyncedAt)}')
+        : (_isHebrew ? 'התור טרם סונכרן' : 'Queue not synced yet');
     final serverInfo = lastServerRefreshAt != null
-        ? 'Server data updated: ${_fmtDateTime(lastServerRefreshAt)}'
-        : 'Server data not loaded yet';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
+        ? (_isHebrew
+            ? 'נתוני שרת עודכנו: ${_fmtDateTime(lastServerRefreshAt)}'
+            : 'Server data updated: ${_fmtDateTime(lastServerRefreshAt)}')
+        : (_isHebrew ? 'נתוני שרת טרם נטענו' : 'Server data not loaded yet');
+    final queueLine = _isHebrew
+        ? 'תור: $pendingQueue ממתינים${failedQueue > 0 ? " | $failedQueue נכשלו" : ""}'
+        : 'Queue: $pendingQueue pending${failedQueue > 0 ? " | $failedQueue failed" : ""}';
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.backgroundLight,
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               if (_isSyncing) ...[
-                BasketballSpinner(size: 14),
+                BasketballSpinner(size: 16),
                 SizedBox(width: 6),
               ],
-              Text(
-                'Queue: $pendingQueue pending${failedQueue > 0 ? " | $failedQueue failed" : ""}',
-                style: TextStyle(fontSize: 12, color: Colors.grey[800]),
+              Expanded(
+                child: Text(
+                  queueLine,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary),
+                ),
               ),
             ],
           ),
-          SizedBox(height: 4),
-          Text(
-            queueInfo,
-            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-          ),
           SizedBox(height: 2),
           Text(
+            queueInfo,
+            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
+          ),
+          Text(
             serverInfo,
-            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
           ),
         ],
       ),
@@ -3401,41 +3937,50 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
     } else if (_lastPaymentStatus == 'success') {
       color = Colors.green[700]!;
     } else if (_lastPaymentStatus == 'queued') {
-      color = Colors.orange[700]!;
+      color = Colors.orange[800]!;
     } else {
       color = Colors.red[700]!;
     }
 
     final emailText = _lastPaymentEmailStatus != null
-        ? 'Email: $_lastPaymentEmailStatus'
-        : 'Email: n/a';
+        ? '${_isHebrew ? 'אימייל' : 'Email'}: $_lastPaymentEmailStatus'
+        : '${_isHebrew ? 'אימייל' : 'Email'}: ${_isHebrew ? 'לא זמין' : 'n/a'}';
     final traceText = _lastPaymentTraceId != null
-        ? 'Trace: $_lastPaymentTraceId'
-        : 'Trace: n/a';
+        ? '${_isHebrew ? 'מזהה מעקב' : 'Trace'}: $_lastPaymentTraceId'
+        : '${_isHebrew ? 'מזהה מעקב' : 'Trace'}: ${_isHebrew ? 'לא זמין' : 'n/a'}';
     final atText = _fmtDateTime(_lastPaymentAtIso);
+
+    final titleText = _lastPaymentStatus == 'saving'
+        ? (_isHebrew ? 'שמירת התשלום מתבצעת' : 'Payment Save In Progress')
+        : _lastPaymentStatus == 'deleting'
+            ? (_isHebrew ? 'המחיקה מתבצעת' : 'Delete In Progress')
+            : _lastPaymentStatus == 'success'
+                ? (_isHebrew
+                    ? 'פעולת הארנק האחרונה: נשמרה'
+                    : 'Last Wallet Action: SAVED')
+                : _lastPaymentStatus == 'queued'
+                    ? (_isHebrew
+                        ? 'פעולת הארנק האחרונה: בתור'
+                        : 'Last Wallet Action: QUEUED')
+                    : (_isHebrew
+                        ? 'פעולת הארנק האחרונה: ${_lastPaymentStatus?.toUpperCase()}'
+                        : 'Last Wallet Action: ${_lastPaymentStatus?.toUpperCase()}');
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(10),
+      padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: color.withOpacity(0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _lastPaymentStatus == 'saving'
-                ? 'Payment Save In Progress'
-                : _lastPaymentStatus == 'deleting'
-                    ? 'Delete In Progress'
-                    : _lastPaymentStatus == 'success'
-                        ? 'Last Wallet Action: SAVED'
-                        : _lastPaymentStatus == 'queued'
-                            ? 'Last Wallet Action: QUEUED'
-                            : 'Last Wallet Action: ${_lastPaymentStatus?.toUpperCase()}',
-            style: TextStyle(color: color, fontWeight: FontWeight.bold),
+            titleText,
+            style: TextStyle(
+                color: color, fontSize: 15, fontWeight: FontWeight.w700),
           ),
           SizedBox(height: 4),
           Row(
@@ -3443,28 +3988,29 @@ class _PlayerFinancialDialogState extends State<PlayerFinancialDialog> {
               if (_lastPaymentStatus == 'saving' ||
                   _lastPaymentStatus == 'deleting') ...[
                 SizedBox(
-                  width: 14,
-                  height: 14,
+                  width: 16,
+                  height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
                 SizedBox(width: 8),
               ],
               Expanded(
                 child: Text(_lastPaymentMessage ?? '',
-                    style: TextStyle(fontSize: 12)),
+                    style: TextStyle(fontSize: 14)),
               ),
             ],
           ),
           if (_lastPaymentStatus != 'saving' &&
               _lastPaymentStatus != 'deleting') ...[
             SizedBox(height: 2),
-            Text(emailText, style: TextStyle(fontSize: 12)),
+            Text(emailText, style: TextStyle(fontSize: 14)),
             SizedBox(height: 2),
-            Text(traceText, style: TextStyle(fontSize: 12)),
+            Text(traceText, style: TextStyle(fontSize: 14)),
           ],
           if (atText.isNotEmpty) ...[
             SizedBox(height: 2),
-            Text('Updated: $atText', style: TextStyle(fontSize: 12)),
+            Text('${_isHebrew ? 'עודכן' : 'Updated'}: $atText',
+                style: TextStyle(fontSize: 14)),
           ],
         ],
       ),

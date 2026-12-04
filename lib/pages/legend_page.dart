@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/legend_config.dart';
+import '../config/theme.dart';
 
 class Legend extends StatefulWidget {
   final bool showTeamAverage;
@@ -23,10 +24,45 @@ class _LegendState extends State<Legend> {
   // טעינת הבחירה בשפה ובסוג הספורט מ־SharedPreferences
   Future<void> _loadPreferences() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _isHebrew = prefs.getBool('isHebrew') ?? false;
       _sport = prefs.getString('team_type') ?? 'bb';
     });
+  }
+
+  Widget _buildChip(Map<String, dynamic> item) {
+    final label = (_isHebrew ? item['label_he'] : item['label_en']) as String;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.mintTint,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            item['icon'] as IconData,
+            color: AppTheme.primaryGreen,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label.trim(),
+              style: const TextStyle(
+                color: AppTheme.primaryDark,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -40,38 +76,16 @@ class _LegendState extends State<Legend> {
       return true;
     }).map((entry) => entry.value).toList();
 
-    return Card(
-      color: Colors.green[50],
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(1.0),
+    return Directionality(
+      textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: AppTheme.cardDecoration(radius: 18),
         child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: legendItems.map((item) {
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  item['icon'],
-                  color: Colors.green[700],
-                  size: 16,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  _isHebrew ? item['label_he'] : item['label_en'],
-                  style: TextStyle(
-                    color: Colors.green[700],
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            );
-          }).toList(),
+          spacing: 10,
+          runSpacing: 10,
+          children: legendItems.map(_buildChip).toList(),
         ),
       ),
     );

@@ -1,10 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../../models/player.dart';
 import '../../services/local_guests.dart';
 import '../../utils/calc.dart';
-import '../../widgets/icon_button_with_label.dart';
+import '../../config/theme.dart';
 
 class InteractivePlaygroundPage extends StatefulWidget {
   const InteractivePlaygroundPage({Key? key}) : super(key: key);
@@ -39,6 +40,12 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
   
   // Loading state
   bool _isLoading = false;
+
+  // UI only: page scroll + auto-scroll while a player chip is being dragged.
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _scrollAreaKey = GlobalKey();
+  Timer? _autoScrollTimer;
+  double? _dragDy;
   static const String _kEnlistedPlayersKey = 'enlistedPlayers';
 
   @override
@@ -70,7 +77,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
   Future<void> _loadSettings() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     setState(() {
-      _isHebrew = prefs.getBool('is_hebrew') ?? false;
+      _isHebrew = prefs.getBool('isHebrew') ?? false;
       _numberOfTeams = prefs.getInt('numberOfTeams') ?? 3;
       _playersPerTeam = prefs.getInt('playersPerTeam') ?? 5;
       _balanceMode = prefs.getString('balanceMode') ?? 'sum';
@@ -233,7 +240,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
       );
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error loading enlisted: $e')),
+        SnackBar(content: Text(_isHebrew ? 'שגיאה בטעינת הנרשמים: $e' : 'Error loading enlisted: $e')),
       );
     } 
     // finally { setState(() => _isLoading = false); }
@@ -411,244 +418,254 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     });
   }
 
+
+  @override
+  void dispose() {
+    _autoScrollTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  // ---- Drag auto-scroll (UI only) ----
+  // The page is one scrolling list, so while a chip is dragged near the top or
+  // bottom edge we scroll it, letting the player reach a team that is off-screen.
+  void _onDragStarted() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _autoScrollTick(),
+    );
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    _dragDy = details.globalPosition.dy;
+  }
+
+  void _onDragEnd(DraggableDetails details) {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _dragDy = null;
+  }
+
+  void _autoScrollTick() {
+    final double? dy = _dragDy;
+    if (dy == null || !_scrollController.hasClients) return;
+    final RenderObject? ro = _scrollAreaKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached) return;
+    final double top = ro.localToGlobal(Offset.zero).dy;
+    final double bottom = top + ro.size.height;
+    const double topZone = 90;
+    const double bottomZone = 130; // includes the bottom navigation bar overlap
+    double delta = 0;
+    if (dy < top + topZone) {
+      delta = -(((top + topZone) - dy) / topZone).clamp(0.0, 1.5) * 14;
+    } else if (dy > bottom - bottomZone) {
+      delta = ((dy - (bottom - bottomZone)) / bottomZone).clamp(0.0, 1.5) * 14;
+    }
+    if (delta == 0) return;
+    final ScrollPosition pos = _scrollController.position;
+    final double target =
+        (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (target != pos.pixels) _scrollController.jumpTo(target);
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Calculate selected count
-    int selectedCount = _selectedPlayerUsernames.length;
-
     return Directionality(
       textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
-      child: Row(
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+          key: _scrollAreaKey,
+          fit: StackFit.expand,
+          children: [
+            AppTheme.background(),
+            ListView(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+              children: [
+                _buildControlsCard(),
+                const SizedBox(height: 12),
+                _buildTeamsSection(),
+                const SizedBox(height: 4),
+                _buildPlayersCard(),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Controls card: selection summary, team settings, balance mode, actions
+  // ---------------------------------------------------------------------------
+
+  Widget _buildControlsCard() {
+    final int selectedCount = _selectedPlayerUsernames.length;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppTheme.cardDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Left Column: Player Selection
-          Expanded(
-            flex: 3,
-            child: Container(
-              color: Colors.grey[100],
-              child: Column(
-                children: [
-                  // Actions Header
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border(bottom: BorderSide(color: Colors.grey[300]!)),
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            // Selected Count
-                            Text(
-                              _isHebrew 
-                                  ? 'נבחרו: $selectedCount' 
-                                  : 'Selected: $selectedCount',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.green[800],
-                              ),
-                            ),
-                            // Sort Button
-                            IconButton(
-                              icon: Icon(
-                                _isAscending ? Icons.arrow_downward : Icons.arrow_upward,
-                                color: Colors.grey[700],
-                                size: 20,
-                              ),
-                              tooltip: _isHebrew ? 'מיון א-ת' : 'Sort A-Z',
-                              onPressed: _toggleSort,
-                            ),
-                            // User Rankings Toggle (Doron only)
-                            if (_isDoron)
-                              IconButton(
-                                icon: Icon(
-                                  _useUserRankings ? Icons.person : Icons.group,
-                                  color: _useUserRankings ? Colors.blue : Colors.grey[700],
-                                  size: 20,
-                                ),
-                                tooltip: _useUserRankings 
-                                    ? (_isHebrew ? 'הציונים שלי' : 'My Rankings')
-                                    : (_isHebrew ? 'ממוצע כללי' : 'Overall Average'),
-                                onPressed: () => _toggleRankingSource(!_useUserRankings),
-                              ),
-                          ],
-                        ),
-                        SizedBox(height: 4),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            IconButtonWithLabel(
-                              icon: Icons.refresh,
-                              label: _isHebrew ? 'נקה' : 'Clear',
-                              onPressed: _clearSelection,
-                            ),
-                            IconButtonWithLabel(
-                              icon: Icons.cloud_download,
-                              label: _isHebrew ? 'נרשמים' : 'Enlisted',
-                              onPressed: _isLoading ? () {} : _loadEnlistedPlayers,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Player List
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: _allPlayers.length,
-                      itemBuilder: (context, index) {
-                        final player = _allPlayers[index];
-                        final isSelected = _selectedPlayerUsernames.contains(player.username);
-                        final isInTeam = _teams.any((t) => t.any((p) => p.username == player.username));
-                        
-                        return _buildPlayerListItem(player, isSelected, isInTeam);
-                      },
-                    ),
-                  ),
-                ],
+          if (_isLoading)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: const LinearProgressIndicator(
+                  minHeight: 4,
+                  color: AppTheme.primaryGreen,
+                  backgroundColor: AppTheme.mintTint,
+                ),
               ),
             ),
-          ),
-          
-          // Right Column: Teams & Settings
-          Expanded(
-            flex: 7,
-            child: Column(
-              children: [
-                // Compact Settings Bar
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  color: Colors.green[50],
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.spaceBetween,
-                    children: [
-                      // Teams Control
-                      _buildCompactControl(
-                        label: _isHebrew ? 'קבוצות' : 'Teams',
-                        value: _numberOfTeams,
-                        min: 2,
-                        max: 6,
-                        onChanged: (val) {
-                          setState(() {
-                            _numberOfTeams = val;
-                            _initializeTeams();
-                          });
-                        },
-                      ),
-                      // Players Control
-                      _buildCompactControl(
-                        label: _isHebrew ? 'שחקנים' : 'Players',
-                        value: _playersPerTeam,
-                        min: 2,
-                        max: 11,
-                        onChanged: (val) {
-                          setState(() {
-                            _playersPerTeam = val;
-                          });
-                        },
-                      ),
-                      // Balance mode toggle: Sum (existing) vs Coverage (per-category)
-                      _buildModeToggle(),
-                      // Fill Button (Magic Wand - Icon Only)
-                      Tooltip(
-                        message: _isHebrew ? 'מלא אוטומטי' : 'Auto Fill',
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Colors.green[400]!, Colors.green[600]!],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.green.withOpacity(0.3),
-                                blurRadius: 4,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: IconButton(
-                            onPressed: _smartBalance,
-                            icon: Icon(Icons.auto_fix_high, size: 20),
-                            color: Colors.white,
-                            padding: EdgeInsets.all(8),
-                            constraints: BoxConstraints(minWidth: 36, minHeight: 36),
-                          ),
-                        ),
-                      ),
-                      // Clear Teams Button (Icon Only - Orange Broom)
-                      Tooltip(
-                        message: _isHebrew ? 'נקה (לחץ פעמיים = נקה הכל)' : 'Clear (Double tap = Clear all)',
-                        child: GestureDetector(
-                          onTap: _clearAutoPlayers,
-                          onDoubleTap: _clearAllTeams,
-                          onLongPress: _clearAllTeams,
-                          child: Container(
-                            padding: EdgeInsets.all(8),
-                            constraints: BoxConstraints(minWidth: 36, minHeight: 36),
-                            child: Icon(
-                              Icons.cleaning_services, 
-                              size: 20,
-                              color: Colors.orange[700],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+          // Selected count + sort + ranking source
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _isHebrew
+                      ? 'נבחרו: $selectedCount'
+                      : 'Selected: $selectedCount',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.primaryDark,
                   ),
                 ),
-                
-                // Teams Area - Responsive & Uniform Height
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Calculate max players across all teams
-                      int maxPlayersInAnyTeam = 0;
-                      for (var team in _teams) {
-                        if (team.length > maxPlayersInAnyTeam) {
-                          maxPlayersInAnyTeam = team.length;
-                        }
-                      }
-                      int displaySize = maxPlayersInAnyTeam > 3 ? maxPlayersInAnyTeam : 3; // Minimum 3 players
-                      double uniformCardHeight = 50 + (displaySize * 42) + 60; // header + (players * card) + footer
-                      
-                       // Calculate responsive columns (1 or 2 based on available width)
-                      double availableWidth = constraints.maxWidth - 16; // minus padding
-                      // Narrower cards: minimum width for ~10 character name + padding + icons
-                      double minCardWidth = 140; // Reduced from 200 to fit content better
-                      double maxCardWidth = 180; // Cap the maximum width
-                      
-                      int columns = (availableWidth / minCardWidth).floor();
-                      if (columns < 1) columns = 1;
-                      if (columns > 2) columns = 2; // Maximum 2 columns
-                      
-                      // Calculate card width, but cap it at maxCardWidth
-                      double calculatedWidth = (availableWidth - (columns - 1) * 8) / columns;
-                      double cardWidth = calculatedWidth > maxCardWidth ? maxCardWidth : calculatedWidth;
-                      
-                      return SingleChildScrollView(
-                        padding: EdgeInsets.all(8),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.start, // Align cards to start
-                          children: List.generate(_numberOfTeams, (index) {
-                            return Container(
-                              width: cardWidth,
-                              height: uniformCardHeight,
-                              child: _buildTeamColumn(index),
-                            );
-                          }),
+              ),
+              Tooltip(
+                message: _isHebrew ? 'מיון א-ת' : 'Sort A-Z',
+                child: _buildSmallPill(
+                  icon: _isAscending
+                      ? Icons.arrow_downward
+                      : Icons.arrow_upward,
+                  label: _isHebrew ? 'א-ת' : 'A-Z',
+                  onPressed: _toggleSort,
+                ),
+              ),
+              if (_isDoron) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: _useUserRankings
+                      ? (_isHebrew ? 'הציונים שלי' : 'My Rankings')
+                      : (_isHebrew ? 'ממוצע כללי' : 'Overall Average'),
+                  child: Material(
+                    color: _useUserRankings
+                        ? AppTheme.mintTint
+                        : Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: _useUserRankings
+                          ? BorderSide.none
+                          : const BorderSide(color: AppTheme.outlineSoft),
+                    ),
+                    child: InkWell(
+                      onTap: () => _toggleRankingSource(!_useUserRankings),
+                      customBorder: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Icon(
+                          _useUserRankings ? Icons.person : Icons.group,
+                          size: 24,
+                          color: _useUserRankings
+                              ? AppTheme.primaryGreen
+                              : AppTheme.textSecondary,
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
                 ),
               ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Clear / Enlisted
+          Row(
+            children: [
+              Expanded(
+                child: _buildPillButton(
+                  icon: Icons.refresh,
+                  label: _isHebrew ? 'נקה' : 'Clear',
+                  filled: false,
+                  onPressed: _clearSelection,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildPillButton(
+                  icon: Icons.cloud_download,
+                  label: _isHebrew ? 'נרשמים' : 'Enlisted',
+                  filled: true,
+                  onPressed: _isLoading ? () {} : _loadEnlistedPlayers,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: AppTheme.outlineSoft),
+          const SizedBox(height: 14),
+          // Teams / Players steppers
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _buildCompactControl(
+                  label: _isHebrew ? 'קבוצות' : 'Teams',
+                  value: _numberOfTeams,
+                  min: 2,
+                  max: 6,
+                  onChanged: (val) {
+                    setState(() {
+                      _numberOfTeams = val;
+                      _initializeTeams();
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildCompactControl(
+                  label: _isHebrew ? 'שחקנים' : 'Players',
+                  value: _playersPerTeam,
+                  min: 2,
+                  max: 11,
+                  onChanged: (val) {
+                    setState(() {
+                      _playersPerTeam = val;
+                    });
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // Balance mode
+          _buildModeToggle(),
+          const SizedBox(height: 16),
+          // Auto fill + clear teams
+          Row(
+            children: [
+              Expanded(child: _buildAutoFillButton()),
+              const SizedBox(width: 10),
+              Expanded(child: _buildClearTeamsButton()),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _isHebrew
+                ? 'נקה קבוצות: לחיצה מוחקת רק שחקנים אוטומטיים, לחיצה כפולה או ארוכה מוחקת הכל'
+                : 'Clear teams: tap removes auto-placed players only; double tap or long press clears all',
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppTheme.textSecondary,
+              height: 1.35,
             ),
           ),
         ],
@@ -656,14 +673,182 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     );
   }
 
+  Widget _buildSmallPill({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: AppTheme.outlineSoft),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: AppTheme.textSecondary),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
+  Widget _buildPillButton({
+    required IconData icon,
+    required String label,
+    required bool filled,
+    required VoidCallback onPressed,
+  }) {
+    return Material(
+      color: filled ? AppTheme.mintTint : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: filled
+            ? BorderSide.none
+            : const BorderSide(color: AppTheme.outlineSoft),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Container(
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: filled ? AppTheme.primaryDark : AppTheme.textSecondary,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: filled ? FontWeight.w700 : FontWeight.w600,
+                    color:
+                        filled ? AppTheme.primaryDark : AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-  // Two-state toggle for the auto-balance mode. Styled to match the green settings bar.
+  // Primary action: distributes the selected players (same handler as before).
+  Widget _buildAutoFillButton() {
+    return Material(
+      color: AppTheme.primaryGreen,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: _smartBalance,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.auto_fix_high, size: 22, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  _isHebrew ? 'מלא אוטומטי' : 'Auto Fill',
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Tap = clear auto-placed, double tap / long press = clear all (unchanged).
+  Widget _buildClearTeamsButton() {
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: AppTheme.warning, width: 1.5),
+      ),
+      child: InkWell(
+        onTap: _clearAutoPlayers,
+        onDoubleTap: _clearAllTeams,
+        onLongPress: _clearAllTeams,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Container(
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.cleaning_services,
+                    size: 20, color: Color(0xFFC26A00)),
+                const SizedBox(width: 8),
+                Text(
+                  _isHebrew ? 'נקה קבוצות' : 'Clear teams',
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF7A4300),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Balance mode: Sum (existing) vs Coverage (per-category), as two pill chips.
   Widget _buildModeToggle() {
     final bool isCoverage = _balanceMode == 'coverage';
-    final String label = isCoverage
-        ? (_isHebrew ? 'כוחות משלימים' : 'Coverage')
-        : (_isHebrew ? 'סכום' : 'Sum');
     final String tip = isCoverage
         ? (_isHebrew
             ? 'איזון לפי כיסוי תפקידים - כל קטגוריה בנפרד'
@@ -671,39 +856,87 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
         : (_isHebrew
             ? 'איזון לפי סכום הציונים הכולל'
             : 'Balance by total score sum');
-    return Tooltip(
-      message: tip,
-      child: GestureDetector(
-        onTap: () => _setBalanceMode(isCoverage ? 'sum' : 'coverage'),
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: isCoverage ? Colors.green[600] : Colors.green[50],
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: Colors.green[300]!),
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _isHebrew ? 'שיטת איזון' : 'Balance mode',
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textSecondary,
           ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildModeChip(
+              icon: Icons.functions,
+              label: _isHebrew ? 'סכום' : 'Sum',
+              selected: !isCoverage,
+              onPressed: () => _setBalanceMode('sum'),
+            ),
+            _buildModeChip(
+              icon: Icons.hub,
+              label: _isHebrew ? 'כוחות משלימים' : 'Coverage',
+              selected: isCoverage,
+              onPressed: () => _setBalanceMode('coverage'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          tip,
+          style: const TextStyle(
+            fontSize: 13,
+            color: AppTheme.textSecondary,
+            height: 1.35,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeChip({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onPressed,
+  }) {
+    return Material(
+      color: selected ? AppTheme.primaryGreen : Colors.white,
+      shape: StadiumBorder(
+        side: selected
+            ? BorderSide.none
+            : const BorderSide(color: AppTheme.outlineSoft),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: const StadiumBorder(),
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                isCoverage ? Icons.hub : Icons.functions,
-                size: 14,
-                color: isCoverage ? Colors.white : Colors.green[900],
+                icon,
+                size: 18,
+                color: selected ? Colors.white : AppTheme.textSecondary,
               ),
-              SizedBox(width: 4),
+              const SizedBox(width: 8),
               Text(
                 label,
+                maxLines: 1,
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: isCoverage ? Colors.white : Colors.green[900],
+                  fontSize: 16,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? Colors.white : AppTheme.textPrimary,
                 ),
-              ),
-              SizedBox(width: 2),
-              Icon(
-                Icons.swap_horiz,
-                size: 13,
-                color: isCoverage ? Colors.white70 : Colors.green[400],
               ),
             ],
           ),
@@ -712,6 +945,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     );
   }
 
+  // Stepper box: label on top, [-] value [+] below (44px buttons).
   Widget _buildCompactControl({
     required String label,
     required int value,
@@ -719,201 +953,282 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     required int max,
     required Function(int) onChanged,
   }) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.green[900])),
-        SizedBox(width: 6),
-        // Value display
-        Container(
-          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: Colors.green[50],
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: Colors.green[200]!),
-          ),
-          child: Text('$value', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green[900], fontSize: 14)),
-        ),
-        SizedBox(width: 2),
-        // Vertical arrows - minimal design
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            GestureDetector(
-              onTap: value < max ? () => onChanged(value + 1) : null,
-              child: Icon(
-                Icons.keyboard_arrow_up,
-                size: 16,
-                color: value < max ? Colors.green[700] : Colors.grey[400],
-              ),
-            ),
-            GestureDetector(
-              onTap: value > min ? () => onChanged(value - 1) : null,
-              child: Icon(
-                Icons.keyboard_arrow_down,
-                size: 16,
-                color: value > min ? Colors.green[700] : Colors.grey[400],
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPlayerListItem(Player player, bool isSelected, bool isInTeam) {
-    Widget content = Container(
-      margin: EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    final bool canInc = value < max;
+    final bool canDec = value > min;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: isSelected ? Colors.green[50] : Colors.white,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: isSelected ? Colors.green[200]! : Colors.grey[200]!,
-          width: 1,
-        ),
+        color: AppTheme.mintTint,
+        borderRadius: BorderRadius.circular(16),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            isSelected ? Icons.check_circle : Icons.circle_outlined,
-            color: isSelected ? Colors.green : Colors.grey[400],
-            size: 16,
-          ),
-          SizedBox(width: 4),
-          Expanded(
-            child: Text(
-              player.username,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isInTeam ? Colors.grey : Colors.black,
-                decoration: isInTeam ? TextDecoration.lineThrough : null,
-              ),
-              overflow: TextOverflow.ellipsis,
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSecondary,
             ),
           ),
-          if (isSelected)
-            Text(
-              _getPlayerAverage(player).toStringAsFixed(1),
-              style: TextStyle(fontSize: 10, color: Colors.green[800], fontWeight: FontWeight.bold),
-            ),
-          if (LocalGuests.isGuest(player.username))
-            InkWell(
-              onTap: () => _renameGuest(player),
-              child: Padding(
-                padding: EdgeInsets.only(left: 6),
-                child: Icon(Icons.edit, size: 16, color: Colors.grey[600]),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _buildStepButton(
+                icon: Icons.remove,
+                onTap: canDec ? () => onChanged(value - 1) : null,
               ),
-            ),
+              Text(
+                '$value',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.primaryDark,
+                ),
+              ),
+              _buildStepButton(
+                icon: Icons.add,
+                onTap: canInc ? () => onChanged(value + 1) : null,
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
 
-    // Only selected players can be dragged
-    if (isSelected && !isInTeam) {
-      return Draggable<Player>(
-        data: player,
-        feedback: Material(
-          color: Colors.transparent,
-          child: Container(
-            width: 150,
-            padding: EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [BoxShadow(blurRadius: 4, color: Colors.black26)],
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.person, color: Colors.green),
-                SizedBox(width: 8),
-                Text(player.username, style: TextStyle(fontWeight: FontWeight.bold)),
-              ],
-            ),
+  Widget _buildStepButton({required IconData icon, VoidCallback? onTap}) {
+    final bool enabled = onTap != null;
+    return Material(
+      color: Colors.white,
+      shape: const CircleBorder(),
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Icon(
+            icon,
+            size: 22,
+            color: enabled ? AppTheme.primaryGreen : AppTheme.outlineSoft,
           ),
         ),
-        child: InkWell(
-          onTap: () => _toggleSelection(player),
-          child: content,
-        ),
-      );
-    } else {
-      return InkWell(
-        onTap: () => _toggleSelection(player),
-        child: content,
-      );
-    }
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Teams (drop targets)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildTeamsSection() {
+    final int teamCount =
+        _numberOfTeams < _teams.length ? _numberOfTeams : _teams.length;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final int columns = constraints.maxWidth >= 330 ? 2 : 1;
+        final List<Widget> rows = [];
+        for (int i = 0; i < teamCount; i += columns) {
+          rows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int j = 0; j < columns; j++) ...[
+                      if (j > 0) const SizedBox(width: 12),
+                      Expanded(
+                        child: i + j < teamCount
+                            ? _buildTeamColumn(i + j)
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: AppTheme.mintTint,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.touch_app,
+                      size: 22, color: AppTheme.primaryGreen),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _isHebrew
+                          ? 'לחיצה ארוכה וגרירה של שחקן לקבוצה. לחיצה על שחקן בקבוצה מסירה אותו.'
+                          : 'Long-press and drag a player to a team. Tap a player in a team to remove.',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppTheme.primaryDark,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ...rows,
+          ],
+        );
+      },
+    );
   }
 
   Widget _buildTeamColumn(int index) {
     List<Player> team = _teams[index];
     double avg = _getTeamAverage(team);
-    
+    final _InteractiveTeamPalette palette =
+        _kInteractiveTeamPalettes[index % _kInteractiveTeamPalettes.length];
+    final String teamName = _isHebrew ? 'קבוצה ${index + 1}' : 'Team ${index + 1}';
+    final String avgLabel = _isHebrew ? 'ממוצע' : 'Avg';
+
     return DragTarget<Player>(
       onWillAccept: (data) => team.length < _playersPerTeam,
       onAccept: (player) => _onDropToTeam(player, index),
       builder: (context, candidateData, rejectedData) {
+        final bool hovering = candidateData.isNotEmpty;
+        final bool rejected = rejectedData.isNotEmpty;
+        final Color borderColor = rejected
+            ? AppTheme.danger
+            : hovering
+                ? palette.color
+                : palette.color.withOpacity(0.35);
+
         return Container(
-          margin: EdgeInsets.symmetric(horizontal: 2),
           decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(
-              color: candidateData.isNotEmpty ? Colors.green : Colors.grey[300]!,
-              width: candidateData.isNotEmpty ? 2 : 1,
-            ),
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black12,
-                blurRadius: 2,
-                offset: Offset(0, 1),
-              ),
-            ],
+            color: hovering ? palette.tint : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: borderColor, width: 2),
+            boxShadow: AppTheme.softShadow,
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Team Header
+              // Colored header strip: name + fill count
               Container(
-                padding: EdgeInsets.symmetric(vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.green[100],
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(8)),
-                ),
-                child: Center(
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.green[900]),
-                  ),
+                color: palette.tint,
+                constraints: const BoxConstraints(minHeight: 52),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: palette.color,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        teamName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: palette.ink,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${team.length}/$_playersPerTeam',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: palette.ink,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              // Team Players
+              // Team players
               Expanded(
-                child: ListView.builder(
-                  padding: EdgeInsets.all(4),
-                  itemCount: team.length,
-                  itemBuilder: (context, playerIndex) {
-                    return _buildTeamPlayerCard(team[playerIndex]);
-                  },
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 150),
+                  padding: const EdgeInsets.all(8),
+                  child: team.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add_circle_outline,
+                                  size: 28,
+                                  color: palette.color.withOpacity(0.6)),
+                              const SizedBox(height: 6),
+                              Text(
+                                _isHebrew
+                                    ? 'גרור שחקנים לכאן'
+                                    : 'Drag players here',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final p in team)
+                              _buildTeamPlayerCard(p, palette),
+                          ],
+                        ),
                 ),
               ),
-              // Team Footer (Average)
+              // Footer: team average
               Container(
-                padding: EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.grey[50],
-                  border: Border(top: BorderSide(color: Colors.grey[200]!)),
-                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(8)),
-                ),
-                child: Column(
+                color: palette.tint,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
                   children: [
                     Text(
-                      'Avg: ${avg.toStringAsFixed(2)}',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green[800], fontSize: 12),
+                      avgLabel,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
-                      '${team.length}/$_playersPerTeam',
-                      style: TextStyle(fontSize: 10, color: Colors.grey[600]),
+                      avg.toStringAsFixed(2),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: palette.ink,
+                      ),
                     ),
                   ],
                 ),
@@ -925,60 +1240,302 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     );
   }
 
-  Widget _buildTeamPlayerCard(Player player) {
-    return Draggable<Player>(
-      data: player,
-      feedback: Material(
-        color: Colors.transparent,
-        child: Opacity(
-          opacity: 0.7,
-          child: Container(
-            width: 100,
-            padding: EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [BoxShadow(blurRadius: 4, color: Colors.black26)],
+  Widget _buildTeamPlayerCard(Player player, _InteractiveTeamPalette palette) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: LongPressDraggable<Player>(
+        data: player,
+        delay: const Duration(milliseconds: 150),
+        onDragStarted: _onDragStarted,
+        onDragUpdate: _onDragUpdate,
+        onDragEnd: _onDragEnd,
+        feedback: Directionality(
+          textDirection: _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+          child: Material(
+            color: Colors.transparent,
+            child: Opacity(
+              opacity: 0.9,
+              child: SizedBox(
+                width: 160,
+                child: _teamPlayerContent(player, palette, elevated: true),
+              ),
             ),
-            child: Text(player.username),
           ),
         ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.3, child: _teamPlayerContent(player)),
-      child: InkWell(
-        onTap: () => _removePlayerFromTeam(player),
-        child: _teamPlayerContent(player),
+        childWhenDragging:
+            Opacity(opacity: 0.3, child: _teamPlayerContent(player, palette)),
+        child: _teamPlayerContent(
+          player,
+          palette,
+          onTap: () => _removePlayerFromTeam(player),
+        ),
       ),
     );
   }
-  
-  Widget _teamPlayerContent(Player player) {
-    return Container(
-      margin: EdgeInsets.symmetric(vertical: 2),
-      padding: EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: Colors.green[100]!),
-        boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 1)],
+
+  Widget _teamPlayerContent(
+    Player player,
+    _InteractiveTeamPalette palette, {
+    VoidCallback? onTap,
+    bool elevated = false,
+  }) {
+    final String initial =
+        player.username.isNotEmpty ? player.username[0].toUpperCase() : '?';
+    return Material(
+      color: Colors.white,
+      elevation: elevated ? 6 : 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: palette.color.withOpacity(0.35)),
       ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 10,
-            backgroundColor: Colors.green[200],
-            child: Text(player.username[0].toUpperCase(), style: TextStyle(fontSize: 10, color: Colors.white)),
+      child: InkWell(
+        onTap: onTap,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: palette.color,
+                child: Text(
+                  initial,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  player.username,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onTap != null)
+                const Icon(Icons.close, size: 18, color: AppTheme.textSecondary),
+            ],
           ),
-          SizedBox(width: 4),
-          Expanded(
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Player pool
+  // ---------------------------------------------------------------------------
+
+  Widget _buildPlayersCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppTheme.cardDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppTheme.mintTint,
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Text(
-              player.username,
-              style: TextStyle(fontSize: 11),
-              overflow: TextOverflow.ellipsis,
+              _isHebrew ? 'בחירת שחקנים' : 'Select Players',
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.primaryDark,
+              ),
             ),
           ),
+          const SizedBox(height: 8),
+          if (_allPlayers.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Text(
+                _isHebrew ? 'אין שחקנים זמינים.' : 'No players available.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            )
+          else
+            for (final player in _allPlayers)
+              _buildPlayerListItem(
+                player,
+                _selectedPlayerUsernames.contains(player.username),
+                _teams.any((t) => t.any((p) => p.username == player.username)),
+              ),
         ],
       ),
     );
   }
+
+  Widget _buildPlayerListItem(Player player, bool isSelected, bool isInTeam) {
+    final int teamIdx = isInTeam
+        ? _teams.indexWhere((t) => t.any((p) => p.username == player.username))
+        : -1;
+
+    Widget content = Material(
+      color: isSelected ? AppTheme.mintTint : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        side: BorderSide(
+          color: isSelected ? AppTheme.primaryGreen : AppTheme.outlineSoft,
+          width: isSelected ? 1.5 : 1,
+        ),
+      ),
+      child: InkWell(
+        onTap: () => _toggleSelection(player),
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        ),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
+          child: Row(
+            children: [
+              Icon(
+                isSelected ? Icons.check_circle : Icons.circle_outlined,
+                color: isSelected
+                    ? AppTheme.primaryGreen
+                    : AppTheme.textSecondary,
+                size: 24,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  player.username,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isInTeam
+                        ? AppTheme.textSecondary
+                        : AppTheme.textPrimary,
+                    decoration: isInTeam ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+              if (isInTeam && teamIdx >= 0)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Text(
+                    _isHebrew ? 'קבוצה ${teamIdx + 1}' : 'Team ${teamIdx + 1}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _kInteractiveTeamPalettes[
+                              teamIdx % _kInteractiveTeamPalettes.length]
+                          .color,
+                    ),
+                  ),
+                ),
+              if (isSelected)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: Text(
+                    _getPlayerAverage(player).toStringAsFixed(1),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: AppTheme.primaryGreen,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              if (LocalGuests.isGuest(player.username))
+                IconButton(
+                  onPressed: () => _renameGuest(player),
+                  tooltip: _isHebrew ? 'שנה שם' : 'Rename',
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  icon: const Icon(Icons.edit,
+                      size: 20, color: AppTheme.textSecondary),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // Only selected players can be dragged
+    final Widget row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: (isSelected && !isInTeam)
+          ? LongPressDraggable<Player>(
+              data: player,
+              delay: const Duration(milliseconds: 150),
+              onDragStarted: _onDragStarted,
+              onDragUpdate: _onDragUpdate,
+              onDragEnd: _onDragEnd,
+              feedback: Directionality(
+                textDirection:
+                    _isHebrew ? TextDirection.rtl : TextDirection.ltr,
+                child: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    width: 180,
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppTheme.primaryGreen),
+                      boxShadow: AppTheme.softShadow,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.person,
+                            size: 22, color: AppTheme.primaryGreen),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            player.username,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              childWhenDragging: Opacity(opacity: 0.35, child: content),
+              child: content,
+            )
+          : content,
+    );
+    return row;
+  }
 }
+
+class _InteractiveTeamPalette {
+  final Color color;
+  final Color tint;
+  final Color ink;
+  const _InteractiveTeamPalette(this.color, this.tint, this.ink);
+}
+
+const List<_InteractiveTeamPalette> _kInteractiveTeamPalettes = [
+  _InteractiveTeamPalette(Color(0xFF2E7D32), Color(0xFFE8F5E9), Color(0xFF1B5E20)),
+  _InteractiveTeamPalette(Color(0xFFC26A00), Color(0xFFFFF3E0), Color(0xFF7A4300)),
+  _InteractiveTeamPalette(Color(0xFF2B5C9E), Color(0xFFE6EEF8), Color(0xFF1E4272)),
+];

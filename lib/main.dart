@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 // Import the pages
+import 'config/theme.dart';
 import 'services/api_service.dart';
 import 'services/sync_hooks.dart';
+import 'services/text_scale.dart';
 import 'pages/login_page.dart';
 import 'pages/grade_page.dart';
 import 'pages/playground_page.dart';
@@ -29,52 +30,31 @@ Future<void> main() async {
   // writes the server refused.
   SyncHooks.start();
 
+  // Text size chosen by the user in Settings.
+  await loadTextScale();
+
+  // Bundled Heebo font, ready before the first frame (no empty boxes).
+  await AppTheme.preloadFonts();
+
   runApp(MyApp());
 }
 
 class MyApp extends StatelessWidget {
-  final kColorScheme = ColorScheme.fromSeed(
-    seedColor: Colors.green, // RGB values for light green
-  );
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Baller',
       scaffoldMessengerKey: rootScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: kColorScheme,
-        textTheme: GoogleFonts.poppinsTextTheme(
-          Theme.of(context).textTheme,
-        ),
-        scaffoldBackgroundColor: Colors.grey[50],
-        appBarTheme: AppBarTheme(
-          backgroundColor: kColorScheme.primary,
-          elevation: 0,
-          centerTitle: true,
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: kColorScheme.primary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            textStyle: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.grey[200],
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide.none,
-          ),
+      builder: (context, child) => ValueListenableBuilder<double>(
+        valueListenable: appTextScale,
+        builder: (context, scale, _) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child ?? const SizedBox.shrink(),
         ),
       ),
+      theme: AppTheme.lightTheme,
       home: AuthCheck(),
       routes: {
         '/login': (context) => LoginPage(),

@@ -245,23 +245,30 @@ List<Map<String, dynamic>> mergeRankingsIntoList(
 }
 
 /// Short human description of a queued write, for messages.
-String describeQueueItem(Map<String, dynamic> item) {
+/// [hebrew] picks the UI language (English by default).
+String describeQueueItem(Map<String, dynamic> item, {bool hebrew = false}) {
   final endpoint = _endpoint(item);
   final body = _body(item);
   if (endpoint == 'finance/add-payment') {
-    return 'Payment of ${body['amount']} for ${body['username']}';
+    return hebrew
+        ? 'תשלום של ${body['amount']} עבור ${body['username']}'
+        : 'Payment of ${body['amount']} for ${body['username']}';
   }
   if (endpoint == 'add-player') {
-    return 'New player ${body['username']}';
+    return hebrew
+        ? 'שחקן חדש ${body['username']}'
+        : 'New player ${body['username']}';
   }
   if (endpoint == 'rankings') {
-    return 'Grades by ${body['rater_username']}';
+    return hebrew
+        ? 'ציונים של ${body['rater_username']}'
+        : 'Grades by ${body['rater_username']}';
   }
   if (endpoint.startsWith('finance/delete-payment/')) {
-    return 'Payment delete';
+    return hebrew ? 'מחיקת תשלום' : 'Payment delete';
   }
   if (endpoint.startsWith('finance/delete-attendance/')) {
-    return 'Game charge delete';
+    return hebrew ? 'מחיקת חיוב משחק' : 'Game charge delete';
   }
   return '${_method(item)} $endpoint';
 }

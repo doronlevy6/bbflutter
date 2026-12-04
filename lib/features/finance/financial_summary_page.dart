@@ -31,6 +31,7 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
   int defaultCost = 0;
   String? errorMessage;
   bool fromCache = false;
+  bool _isHebrew = false;
 
   // Summary stats
   int totalDebt = 0;
@@ -69,6 +70,10 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     final isAdmin = prefs.getBool('is_admin') ?? false;
     _teamId = prefs.getInt('team_id');
+    final isHebrew = prefs.getBool('isHebrew') ?? false;
+    if (mounted) {
+      setState(() => _isHebrew = isHebrew);
+    }
 
     if (!isAdmin) {
       if (!mounted) return;
@@ -190,11 +195,11 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
       final teamId = prefs.getInt('team_id');
       if (teamId == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Missing team id. Please login again.'),
-              backgroundColor: Colors.red,
-            ),
+          _showSnack(
+            _isHebrew
+                ? 'לא נמצא מזהה קבוצה. התחבר מחדש.'
+                : 'Missing team id. Please login again.',
+            AppTheme.danger,
           );
         }
         return;
@@ -212,32 +217,28 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
         _processData(normalized);
         await _loadQueueStats();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pulled latest data from server.'),
-            backgroundColor: Colors.green,
-          ),
+        _showSnack(
+          _isHebrew
+              ? 'הנתונים העדכניים נמשכו מהשרת.'
+              : 'Pulled latest data from server.',
+          AppTheme.primaryGreen,
         );
       } else {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              (response is Map<String, dynamic> && response['message'] != null)
-                  ? response['message'].toString()
-                  : 'Failed to pull latest server data.',
-            ),
-            backgroundColor: Colors.red,
-          ),
+        _showSnack(
+          (response is Map<String, dynamic> && response['message'] != null)
+              ? response['message'].toString()
+              : (_isHebrew
+                  ? 'משיכת הנתונים מהשרת נכשלה.'
+                  : 'Failed to pull latest server data.'),
+          AppTheme.danger,
         );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Refresh failed: $e'),
-          backgroundColor: Colors.red,
-        ),
+      _showSnack(
+        _isHebrew ? 'הרענון נכשל: $e' : 'Refresh failed: $e',
+        AppTheme.danger,
       );
     } finally {
       if (mounted) {
@@ -254,7 +255,9 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     final teamId = prefs.getInt('team_id');
     if (teamId == null) {
       setState(() {
-        errorMessage = 'Missing team id. Please login again.';
+        errorMessage = _isHebrew
+            ? 'לא נמצא מזהה קבוצה. התחבר מחדש.'
+            : 'Missing team id. Please login again.';
         isLoading = false;
       });
       return;
@@ -302,7 +305,9 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
       }
     } catch (e) {
       if (mounted && players.isEmpty) {
-        setState(() => errorMessage = 'Offline and no cached data yet.');
+        setState(() => errorMessage = _isHebrew
+            ? 'אין חיבור ואין נתונים שמורים עדיין.'
+            : 'Offline and no cached data yet.');
       }
     } finally {
       if (mounted) {
@@ -414,23 +419,157 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     });
   }
 
+  // ---------- UI helpers (visual only) ----------
+
+  static const Color _tabTrack = Color(0xFFE6ECE8);
+  static const Color _rowDivider = Color(0xFFEDF2EE);
+
+  TextDirection get _textDir =>
+      _isHebrew ? TextDirection.rtl : TextDirection.ltr;
+
+  String _t(String he, String en) => _isHebrew ? he : en;
+
+  /// Forces left-to-right for numbers with signs / currency so they never flip.
+  Widget _ltr(Widget child) =>
+      Directionality(textDirection: TextDirection.ltr, child: child);
+
+  void _showSnack(String message, Color background) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Directionality(
+          textDirection: _textDir,
+          child: Text(
+            message,
+            style: const TextStyle(fontSize: 15, color: Colors.white),
+          ),
+        ),
+        backgroundColor: background,
+      ),
+    );
+  }
+
+  Widget _iconCircle(IconData icon, Color bg, Color fg, {double size = 42}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      child: Icon(icon, color: fg, size: size * 0.5),
+    );
+  }
+
+  Widget _pill(String text, {Color? bg, Color fg = Colors.white}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg ?? Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _statTile(String label, Widget value) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppTheme.outlineSoft),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: value,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statValue(String text, {Color color = AppTheme.textPrimary}) {
+    return _ltr(
+      Text(
+        text,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+  }
+
   Widget _buildSortChip(String label, String field) {
     final bool active = _sortBy == field;
     final String dirSuffix = active ? (_sortAscending ? ' ↑' : ' ↓') : '';
-    return ChoiceChip(
-      label: Text('$label$dirSuffix'),
-      selected: active,
-      onSelected: (_) {
-        setState(() {
-          if (_sortBy == field) {
-            _sortAscending = !_sortAscending;
-          } else {
-            _sortBy = field;
-            _sortAscending = true;
-          }
-          _applySorting();
-        });
-      },
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: label,
+        child: Material(
+          color: active ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              setState(() {
+                if (_sortBy == field) {
+                  _sortAscending = !_sortAscending;
+                } else {
+                  _sortBy = field;
+                  _sortAscending = true;
+                }
+                _applySorting();
+              });
+            },
+            child: SizedBox(
+              height: 46,
+              child: Center(
+                child: Text(
+                  '$label$dirSuffix',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active
+                        ? AppTheme.primaryGreen
+                        : AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -450,29 +589,48 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
 
   Widget _buildQueueInfo() {
     final queueInfo = lastSyncedAt != null
-        ? 'Queue synced: $lastSyncedCount at ${DateTime.tryParse(lastSyncedAt!) != null ? _fmtDateTime(DateTime.parse(lastSyncedAt!)) : lastSyncedAt}'
-        : 'Queue not synced yet';
+        ? _t(
+            'התור סונכרן: $lastSyncedCount ב-${DateTime.tryParse(lastSyncedAt!) != null ? _fmtDateTime(DateTime.parse(lastSyncedAt!)) : lastSyncedAt}',
+            'Queue synced: $lastSyncedCount at ${DateTime.tryParse(lastSyncedAt!) != null ? _fmtDateTime(DateTime.parse(lastSyncedAt!)) : lastSyncedAt}')
+        : _t('התור עדיין לא סונכרן', 'Queue not synced yet');
     final serverInfo = _lastServerRefreshAt != null
-        ? 'Server data updated: ${DateTime.tryParse(_lastServerRefreshAt!) != null ? _fmtDateTime(DateTime.parse(_lastServerRefreshAt!)) : _lastServerRefreshAt}'
-        : 'Server data not loaded yet';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4),
+        ? _t(
+            'נתוני השרת עודכנו: ${DateTime.tryParse(_lastServerRefreshAt!) != null ? _fmtDateTime(DateTime.parse(_lastServerRefreshAt!)) : _lastServerRefreshAt}',
+            'Server data updated: ${DateTime.tryParse(_lastServerRefreshAt!) != null ? _fmtDateTime(DateTime.parse(_lastServerRefreshAt!)) : _lastServerRefreshAt}')
+        : _t('נתוני השרת עדיין לא נטענו', 'Server data not loaded yet');
+    final queueLine = _isHebrew
+        ? 'תור לא מקוון: $pendingQueue ממתינות${failedQueue > 0 ? " | $failedQueue נכשלו" : ""}'
+        : 'Offline queue: $pendingQueue pending${failedQueue > 0 ? " | $failedQueue failed" : ""}';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Offline queue: $pendingQueue pending${failedQueue > 0 ? " | $failedQueue failed" : ""}',
-            style: TextStyle(fontSize: 12, color: Colors.grey[800]),
+            queueLine,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+            ),
           ),
-          SizedBox(height: 2),
+          const SizedBox(height: 4),
           Text(
             queueInfo,
-            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+            style:
+                const TextStyle(fontSize: 14, color: AppTheme.textSecondary),
           ),
-          SizedBox(height: 2),
+          const SizedBox(height: 2),
           Text(
             serverInfo,
-            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+            style:
+                const TextStyle(fontSize: 14, color: AppTheme.textSecondary),
           ),
         ],
       ),
@@ -516,22 +674,70 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     return {'games': games, 'remainder': remainder};
   }
 
+  // In Hebrew the signed number is wrapped in a left-to-right isolate
+  // (U+2066 ... U+2069) so "+11" does not render as "11+".
+  String _ltrNumber(String value) =>
+      _isHebrew ? '\u2066$value\u2069' : value;
+
   String _formatGamesValue(int games) {
     final prefix = games >= 0 ? (games > 0 ? '+' : '') : '';
-    return '$prefix$games games';
+    return '${_ltrNumber('$prefix$games')} ${_t('משחקים', 'games')}';
   }
 
   String _formatRemainderValue(int remainder) {
     final prefix = remainder > 0 ? '+' : '';
-    return '$prefix$remainder₪';
+    return _ltrNumber('$prefix$remainder₪');
+  }
+
+  /// Games count: sign + number kept left-to-right, the word follows.
+  Widget _gamesLabel(int games, Color color, {double size = 15}) {
+    final sign = games > 0 ? '+' : '';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ltr(
+          Text(
+            '$sign$games',
+            style: TextStyle(
+              fontSize: size,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          _t('משחקים', 'games'),
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _lastPaymentLabel(Map<String, dynamic> p) {
+    final lastPaymentAmount = p['last_payment_amount'] as int?;
+    final lastPaymentDate = p['last_payment_date']?.toString();
+    if (lastPaymentAmount == null ||
+        lastPaymentDate == null ||
+        lastPaymentDate.isEmpty) {
+      return _t('תשלום אחרון: אין', 'Last payment: none');
+    }
+    return _t(
+      'תשלום אחרון: ${lastPaymentAmount}₪ • ${_formatMaybeIsoDate(lastPaymentDate)}',
+      'Last payment: ${lastPaymentAmount}₪ • ${_formatMaybeIsoDate(lastPaymentDate)}',
+    );
   }
 
   String _buildDebtStatusText() {
     final snapshot = _visiblePlayers();
 
     final lines = <String>[
-      '🏀 סטטוס תשלומים לקבוצה',
-      'עודכן: ${_fmtDateTime(DateTime.now())}',
+      _t('🏀 סטטוס תשלומים לקבוצה', '🏀 Team payment status'),
+      '${_t('עודכן', 'Updated')}: ${_fmtDateTime(DateTime.now())}',
       '',
     ];
 
@@ -545,12 +751,15 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
       final gamesText = _formatGamesValue(games);
       final remainderText =
           remainder == 0 ? '' : ' | ${_formatRemainderValue(remainder)}';
-      lines.add(
-          '• $username: $gamesText$remainderText | שולם ${paid}₪ | חיוב ${debt}₪');
+      lines.add(_isHebrew
+          ? '• $username: $gamesText$remainderText | שולם ${paid}₪ | חיוב ${debt}₪'
+          : '• $username: $gamesText$remainderText | Paid ${paid}₪ | Charged ${debt}₪');
     }
 
     lines.add('');
-    lines.add('סה"כ חוב: ${totalDebt}₪ | סה"כ שולם: ${totalPaid}₪');
+    lines.add(_isHebrew
+        ? 'סה"כ חוב: ${totalDebt}₪ | סה"כ שולם: ${totalPaid}₪'
+        : 'Total debt: ${totalDebt}₪ | Total paid: ${totalPaid}₪');
     return lines.join('\n');
   }
 
@@ -558,11 +767,10 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     final text = _buildDebtStatusText();
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Debt status copied. Ready to paste to WhatsApp.'),
-        backgroundColor: Colors.green,
-      ),
+    _showSnack(
+      _t('סטטוס החובות הועתק. אפשר להדביק בוואטסאפ.',
+          'Debt status copied. Ready to paste to WhatsApp.'),
+      AppTheme.primaryGreen,
     );
   }
 
@@ -597,32 +805,18 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     final breakdown = _computeGamesAndRemainder(p);
     final games = breakdown['games'] ?? 0;
     final remainder = breakdown['remainder'] ?? 0;
-    final lastPaymentAmount = p['last_payment_amount'] as int?;
-    final lastPaymentDate = p['last_payment_date']?.toString();
 
     final bool isDebt = balance < 0;
-    final Color tone = isDebt ? Colors.red : Colors.green;
-    final String gamesText = _formatGamesValue(games);
-    final String lastPaymentText = (lastPaymentAmount == null ||
-            lastPaymentDate == null ||
-            lastPaymentDate.isEmpty)
-        ? 'תשלום אחרון: אין'
-        : 'תשלום אחרון: ${lastPaymentAmount}₪ • ${_formatMaybeIsoDate(lastPaymentDate)}';
+    final Color tone = isDebt ? AppTheme.danger : AppTheme.primaryGreen;
+    final String lastPaymentText = _lastPaymentLabel(p);
 
     return Container(
-      width: 154,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      width: 200,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: tone.withValues(alpha: 0.35), width: 1),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x11000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,48 +825,47 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
             username,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
+            ),
           ),
-          const SizedBox(height: 4),
-          Row(
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: isDebt
-                      ? Colors.red.withValues(alpha: 0.08)
-                      : Colors.green.withValues(alpha: 0.08),
+                  color: tone.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text(
-                  gamesText,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: isDebt ? Colors.red.shade800 : Colors.green.shade800,
-                  ),
-                ),
+                child: _gamesLabel(games, tone, size: 14),
               ),
-              const SizedBox(width: 4),
               if (remainder != 0)
-                Text(
-                  _formatRemainderValue(remainder),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.grey.shade700,
-                    fontWeight: FontWeight.w600,
+                _ltr(
+                  Text(
+                    _formatRemainderValue(remainder),
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: tone,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 6),
           Text(
             lastPaymentText,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              color: Colors.grey.shade700,
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppTheme.textSecondary,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -687,12 +880,12 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
       width: 1060,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Colors.green.shade50, Colors.white],
+        gradient: const LinearGradient(
+          colors: [AppTheme.mintTint, Colors.white],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppTheme.outlineSoft),
       ),
       child: Wrap(
@@ -710,51 +903,86 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        title: const Text('שיתוף יתרות וחובות'),
-        content: SizedBox(
-          width: 1120,
-          child: SingleChildScrollView(
-            child: RepaintBoundary(
-              key: boardKey,
-              child: _buildShareBoard(),
+      builder: (dialogContext) => Directionality(
+        textDirection: _textDir,
+        child: AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          ),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          title: Text(
+            _t('שיתוף יתרות וחובות', 'Share balances and debts'),
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('סגור'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              final pngBytes = await _captureCardPng(boardKey);
-              final imageCopied = pngBytes != null
-                  ? await _copyImageToClipboard(pngBytes, fallbackText)
-                  : false;
-
-              if (!imageCopied) {
-                await Clipboard.setData(ClipboardData(text: fallbackText));
-              }
-              if (!mounted) return;
-              if (Navigator.of(dialogContext).canPop()) {
-                Navigator.pop(dialogContext);
-              }
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    imageCopied
-                        ? 'הכרטיס הועתק כתמונה. אפשר להדביק בוואטסאפ.'
-                        : 'לא נתמכה העתקת תמונה בדפדפן זה. הועתק טקסט כגיבוי.',
+          content: SizedBox(
+            width: 1120,
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: RepaintBoundary(
+                  key: boardKey,
+                  child: Directionality(
+                    textDirection: _textDir,
+                    child: _buildShareBoard(),
                   ),
                 ),
-              );
-            },
-            icon: const Icon(Icons.copy),
-            label: const Text('העתק כתמונה'),
+              ),
+            ),
           ),
-        ],
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(64, 48),
+                textStyle:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(_t('סגור', 'Close')),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryGreen,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(64, 48),
+                textStyle:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+              ),
+              onPressed: () async {
+                final pngBytes = await _captureCardPng(boardKey);
+                final imageCopied = pngBytes != null
+                    ? await _copyImageToClipboard(pngBytes, fallbackText)
+                    : false;
+
+                if (!imageCopied) {
+                  await Clipboard.setData(ClipboardData(text: fallbackText));
+                }
+                if (!mounted) return;
+                if (Navigator.of(dialogContext).canPop()) {
+                  Navigator.pop(dialogContext);
+                }
+                _showSnack(
+                  imageCopied
+                      ? _t('הכרטיס הועתק כתמונה. אפשר להדביק בוואטסאפ.',
+                          'Card copied as an image. Ready to paste to WhatsApp.')
+                      : _t('לא נתמכה העתקת תמונה בדפדפן זה. הועתק טקסט כגיבוי.',
+                          'Image copy is not supported in this browser. Copied text instead.'),
+                  AppTheme.primaryGreen,
+                );
+              },
+              icon: const Icon(Icons.copy),
+              label: Text(_t('העתק כתמונה', 'Copy as image')),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -764,33 +992,46 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     Color color;
     IconData icon;
     if (_preloadStatus == 'in_progress') {
-      text = 'Refreshing cache in background…';
-      color = Colors.orange[800]!;
+      text = _t('מרענן קאש ברקע…', 'Refreshing cache in background…');
+      color = AppTheme.warning;
       icon = Icons.cloud_download;
     } else if (_preloadStatus == 'ready') {
-      text = 'Cache up to date';
-      color = Colors.green[800]!;
+      text = _t('הקאש מעודכן', 'Cache up to date');
+      color = AppTheme.primaryGreen;
       icon = Icons.check_circle;
     } else if (_preloadStatus == 'failed') {
-      text = 'Cache refresh failed';
-      color = Colors.red[700]!;
+      text = _t('רענון הקאש נכשל', 'Cache refresh failed');
+      color = AppTheme.danger;
       icon = Icons.error_outline;
     } else {
-      return SizedBox.shrink();
+      return const SizedBox.shrink();
     }
     final updatedAt = _preloadUpdatedAt != null
         ? DateTime.tryParse(_preloadUpdatedAt!)
         : null;
     final suffix =
         updatedAt != null ? ' (${_fmtDateTime(updatedAt.toLocal())})' : '';
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 16, color: color),
-          SizedBox(width: 6),
-          Text('$text$suffix', style: TextStyle(fontSize: 12, color: color)),
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '$text$suffix',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -801,125 +1042,245 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
 
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.cloud_off, color: Colors.orange),
-              SizedBox(width: 8),
-              Text('Pending Actions (${items.length})'),
-            ],
-          ),
-          content: SizedBox(
-            width: double.maxFinite,
-            height: 300,
-            child: items.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.check_circle, color: Colors.green, size: 48),
-                        SizedBox(height: 8),
-                        Text('No pending actions',
-                            style: TextStyle(fontSize: 16)),
-                        Text('All synced!',
-                            style: TextStyle(color: Colors.grey)),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    itemCount: items.length,
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      final method = item['method'] ?? 'POST';
-                      final endpoint = item['endpoint'] ?? '';
-                      final createdAt = item['created_at'] ?? '';
-                      final attempts = item['attempts'] ?? 0;
-
-                      String description =
-                          _getActionDescription(method, endpoint, item['body']);
-
-                      return Card(
-                        child: ListTile(
-                          leading: Icon(
-                            method == 'DELETE'
-                                ? Icons.delete
-                                : Icons.cloud_upload,
-                            color:
-                                method == 'DELETE' ? Colors.red : Colors.blue,
-                          ),
-                          title:
-                              Text(description, style: TextStyle(fontSize: 13)),
-                          subtitle: Text(
-                            'Attempts: $attempts | ${_formatQueueTime(createdAt)}',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                          trailing: IconButton(
-                            icon: Icon(Icons.delete_outline, color: Colors.red),
-                            onPressed: () async {
-                              await apiService.removeFromQueue(item['id']);
-                              final newItems = await apiService.getQueueItems();
-                              setDialogState(() => items
-                                ..clear()
-                                ..addAll(newItems));
-                              _loadQueueStats();
-                            },
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('Close'),
+      builder: (ctx) => Directionality(
+        textDirection: _textDir,
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
             ),
-            if (items.isNotEmpty) ...[
-              TextButton(
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: Text('Clear All?'),
-                      content: Text(
-                          'Delete all ${items.length} pending actions? Cannot be undone.'),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: Text('Cancel')),
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: Text('Delete',
-                              style: TextStyle(color: Colors.red)),
-                        ),
-                      ],
+            title: Row(
+              children: [
+                const Icon(Icons.cloud_off, color: AppTheme.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _t('פעולות ממתינות (${items.length})',
+                        'Pending Actions (${items.length})'),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary,
                     ),
-                  );
-                  if (confirmed == true) {
-                    await apiService.clearQueue();
-                    Navigator.pop(ctx);
-                    _loadQueueStats();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Queue cleared')),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 320,
+              child: items.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _iconCircle(Icons.check_circle, AppTheme.mintTint,
+                              AppTheme.primaryGreen,
+                              size: 64),
+                          const SizedBox(height: 12),
+                          Text(
+                            _t('אין פעולות ממתינות', 'No pending actions'),
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _t('הכל מסונכרן!', 'All synced!'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        final method = item['method'] ?? 'POST';
+                        final endpoint = item['endpoint'] ?? '';
+                        final createdAt = item['created_at'] ?? '';
+                        final attempts = item['attempts'] ?? 0;
+
+                        String description = _getActionDescription(
+                            method, endpoint, item['body']);
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.only(
+                              left: 12, right: 4, top: 6, bottom: 6),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceMuted,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                method == 'DELETE'
+                                    ? Icons.delete
+                                    : Icons.cloud_upload,
+                                color: method == 'DELETE'
+                                    ? AppTheme.danger
+                                    : AppTheme.primaryGreen,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      description,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${_t('ניסיונות', 'Attempts')}: $attempts | ${_formatQueueTime(createdAt)}',
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                constraints: const BoxConstraints(
+                                    minWidth: 48, minHeight: 48),
+                                icon: const Icon(Icons.delete_outline,
+                                    color: AppTheme.danger),
+                                onPressed: () async {
+                                  await apiService.removeFromQueue(item['id']);
+                                  final newItems =
+                                      await apiService.getQueueItems();
+                                  setDialogState(() => items
+                                    ..clear()
+                                    ..addAll(newItems));
+                                  _loadQueueStats();
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(64, 48),
+                  textStyle: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_t('סגור', 'Close')),
+              ),
+              if (items.isNotEmpty) ...[
+                TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(64, 48),
+                    textStyle: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => Directionality(
+                        textDirection: _textDir,
+                        child: AlertDialog(
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppTheme.radiusLg),
+                          ),
+                          title: Text(
+                            _t('למחוק הכל?', 'Clear All?'),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          content: Text(
+                            _t(
+                                'למחוק את כל ${items.length} הפעולות הממתינות? לא ניתן לבטל.',
+                                'Delete all ${items.length} pending actions? Cannot be undone.'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(64, 48),
+                                textStyle: const TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.w700),
+                              ),
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: Text(_t('ביטול', 'Cancel')),
+                            ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(64, 48),
+                                textStyle: const TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.w700),
+                              ),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: Text(_t('מחק', 'Delete'),
+                                  style:
+                                      const TextStyle(color: AppTheme.danger)),
+                            ),
+                          ],
+                        ),
+                      ),
                     );
-                  }
-                },
-                child: Text('Clear All', style: TextStyle(color: Colors.red)),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await apiService.processQueue();
-                  _loadQueueStats();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Syncing...')),
-                  );
-                },
-                child: Text('Sync Now'),
-              ),
+                    if (confirmed == true) {
+                      await apiService.clearQueue();
+                      Navigator.pop(ctx);
+                      _loadQueueStats();
+                      _showSnack(
+                        _t('התור נוקה', 'Queue cleared'),
+                        AppTheme.primaryGreen,
+                      );
+                    }
+                  },
+                  child: Text(_t('מחק הכל', 'Clear All'),
+                      style: const TextStyle(color: AppTheme.danger)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryGreen,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(64, 48),
+                    textStyle: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w700),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    ),
+                  ),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await apiService.processQueue();
+                    _loadQueueStats();
+                    _showSnack(
+                      _t('מסנכרן...', 'Syncing...'),
+                      AppTheme.primaryGreen,
+                    );
+                  },
+                  child: Text(_t('סנכרן עכשיו', 'Sync Now')),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -931,20 +1292,20 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     final username = bodyMap['username'] ?? bodyMap['player_username'] ?? '';
 
     if (endpoint.contains('add-payment')) {
-      return 'Payment: ${amount != null ? "₪$amount" : ""} ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_t('תשלום', 'Payment')}: ${amount != null ? "₪$amount" : ""} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('record-game')) {
       final fee = bodyMap['game_fee'] ?? bodyMap['fee'];
-      return 'Game: ${fee != null ? "₪$fee" : ""} ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_t('משחק', 'Game')}: ${fee != null ? "₪$fee" : ""} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('delete-payment')) {
-      return 'Delete Payment ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_t('מחיקת תשלום', 'Delete Payment')} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('delete-attendance')) {
-      return 'Delete Attendance ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_t('מחיקת נוכחות', 'Delete Attendance')} ${username.isNotEmpty ? "($username)" : ""}';
     }
     if (endpoint.contains('enlist')) {
-      return 'Enlist Player ${username.isNotEmpty ? "($username)" : ""}';
+      return '${_t('רישום שחקן', 'Enlist Player')} ${username.isNotEmpty ? "($username)" : ""}';
     }
     return '$method: $endpoint';
   }
@@ -973,43 +1334,445 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
   @override
   Widget build(BuildContext context) {
     if (accessDenied) {
-      return Scaffold(
-        body: Center(
-          child: Text('Access Denied',
-              style:
-                  TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+      return Directionality(
+        textDirection: _textDir,
+        child: Scaffold(
+          backgroundColor: AppTheme.backgroundLight,
+          body: Stack(
+            children: [
+              AppTheme.background(),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 28),
+                    decoration: AppTheme.cardDecoration(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _iconCircle(
+                          Icons.lock_outline,
+                          AppTheme.danger.withValues(alpha: 0.12),
+                          AppTheme.danger,
+                          size: 56,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _t('הגישה נדחתה', 'Access Denied'),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.danger,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     if (errorMessage != null && players.isEmpty) {
-      return Scaffold(
-        body: Center(
-          child: Text(
-            'Offline/no cache yet. Connect once to load data.',
-            style: TextStyle(color: Colors.orange[700]),
+      return Directionality(
+        textDirection: _textDir,
+        child: Scaffold(
+          backgroundColor: AppTheme.backgroundLight,
+          body: Stack(
+            children: [
+              AppTheme.background(),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 28),
+                    decoration: AppTheme.cardDecoration(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _iconCircle(
+                          Icons.cloud_off,
+                          AppTheme.warning.withValues(alpha: 0.14),
+                          AppTheme.warning,
+                          size: 56,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _t('אין חיבור ועדיין אין נתונים שמורים. התחבר פעם אחת כדי לטעון נתונים.',
+                              'Offline/no cache yet. Connect once to load data.'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
 
-    return Scaffold(
-      body: Stack(
+    return Directionality(
+      textDirection: _textDir,
+      child: Scaffold(
+        backgroundColor: AppTheme.backgroundLight,
+        body: Stack(
+          children: [
+            AppTheme.background(),
+            RefreshIndicator(
+              onRefresh: () => _loadData(preferCache: false),
+              child: _buildContent(),
+            ),
+            if (isLoading && players.isEmpty)
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  backgroundColor: Colors.transparent,
+                  color: AppTheme.primaryGreen,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(List<Map<String, dynamic>> visiblePlayers) {
+    final balanceColor = Colors.white;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+      decoration: const BoxDecoration(
+        color: AppTheme.appBarGreen,
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+      ),
+      child: Column(
         children: [
-          RefreshIndicator(
-            onRefresh: () => _loadData(preferCache: false),
-            child: _buildContent(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.insights, size: 20, color: Colors.white70),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  _t('סיכום פיננסי', 'Financial Summary'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.mintTint,
+                  ),
+                ),
+              ),
+              if (_isRefreshingData) ...[
+                const SizedBox(width: 10),
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ],
           ),
-          if (isLoading && players.isEmpty)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: LinearProgressIndicator(
-                minHeight: 2,
-                backgroundColor: Colors.transparent,
+          const SizedBox(height: 10),
+          Text(
+            _t('יתרה כוללת', 'Total balance'),
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.mintTint,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _ltr(
+              Text(
+                '$totalBalance ₪',
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 44,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  color: balanceColor,
+                ),
               ),
             ),
+          ),
+          const SizedBox(height: 12),
+          _pill(
+            _t('${visiblePlayers.length}/${players.length} שחקנים',
+                '${visiblePlayers.length}/${players.length} players'),
+          ),
+          if (fromCache) ...[
+            const SizedBox(height: 8),
+            _pill(
+              _t('מוצג מהקאש המקומי', 'Showing local cached data'),
+              bg: Colors.white,
+              fg: Colors.orange.shade800,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingBanner() {
+    return Material(
+      color: AppTheme.warning.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: _showPendingQueueDialog,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              if (_isSyncing) ...[
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.2),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _t('מסנכרן...', 'Syncing...'),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const Icon(Icons.cloud_off, color: AppTheme.warning, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _t('$pendingQueue ממתינות (לחץ לצפייה)',
+                        '$pendingQueue pending (tap to view)'),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.chevron_right,
+                    color: AppTheme.textSecondary, size: 22),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    bool primary = false,
+    Widget? iconWidget,
+  }) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+    );
+    final labelWidget = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    );
+    final iconW = iconWidget ?? Icon(icon, size: 20);
+    if (primary) {
+      return ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: iconW,
+        label: labelWidget,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppTheme.primaryGreen,
+          foregroundColor: Colors.white,
+          minimumSize: const Size.fromHeight(52),
+          shape: shape,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: iconW,
+      label: labelWidget,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.primaryGreen,
+        backgroundColor: Colors.white,
+        minimumSize: const Size.fromHeight(52),
+        side: const BorderSide(color: AppTheme.outlineSoft),
+        shape: shape,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+    );
+  }
+
+  Widget _buildPlayerRow(Map<String, dynamic> player, {required bool isLast}) {
+    final username = (player['username'] ?? '').toString();
+    final balance = player['balance'] as int? ?? 0;
+    final breakdown = _computeGamesAndRemainder(player);
+    final games = breakdown['games'] ?? 0;
+    final remainder = breakdown['remainder'] ?? 0;
+    final bool isPositive = balance >= 0;
+    final role = _roleOf(player);
+    final Color tone = isPositive ? AppTheme.primaryGreen : AppTheme.danger;
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 76),
+      decoration: BoxDecoration(
+        color: fromCache ? const Color(0xFFFFF8E7) : Colors.white,
+        border: isLast
+            ? null
+            : const Border(bottom: BorderSide(color: _rowDivider)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => _openPlayerFinancials(player['username']),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+                child: Row(
+                  children: [
+                    _iconCircle(
+                      isPositive
+                          ? Icons.arrow_upward_rounded
+                          : Icons.arrow_downward_rounded,
+                      tone.withValues(alpha: 0.12),
+                      tone,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  username,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (role == 'guest') ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _t('אורח', 'Guest'),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _gamesLabel(games, tone),
+                              if (remainder != 0)
+                                _ltr(
+                                  Text(
+                                    _formatRemainderValue(remainder),
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: tone,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _lastPaymentLabel(player),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _ltr(
+                      Text(
+                        '$balance₪',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: tone,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Tooltip(
+            message: _t('הסתר מהסיכום', 'Hide from summary'),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _hidePlayerFromSummary(username),
+              child: const SizedBox(
+                width: 48,
+                height: 48,
+                child: Icon(
+                  Icons.visibility_off_outlined,
+                  size: 22,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
         ],
       ),
     );
@@ -1020,489 +1783,243 @@ class _FinancialSummaryPageState extends State<FinancialSummaryPage> {
     String roleFilterLabel;
     switch (_roleFilter) {
       case RoleVisibilityFilter.hideGuests:
-        roleFilterLabel = 'Hide Guests';
+        roleFilterLabel = _t('הסתר אורחים', 'Hide Guests');
         break;
       case RoleVisibilityFilter.guestsOnly:
-        roleFilterLabel = 'Guests Only';
+        roleFilterLabel = _t('אורחים בלבד', 'Guests Only');
         break;
       case RoleVisibilityFilter.all:
-        roleFilterLabel = 'All Roles';
+        roleFilterLabel = _t('כל התפקידים', 'All Roles');
     }
 
-    return Column(
+    final tiles = IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _statTile(
+            _t('חוב', 'Debt'),
+            _statValue('$totalDebt ₪', color: AppTheme.danger),
+          ),
+          const SizedBox(width: 10),
+          _statTile(
+            _t('שולם', 'Paid'),
+            _statValue('$totalPaid ₪', color: AppTheme.primaryGreen),
+          ),
+          const SizedBox(width: 10),
+          _statTile(
+            _t('עלות משחק', 'Game cost'),
+            _statValue('$defaultCost ₪'),
+          ),
+        ],
+      ),
+    );
+
+    final actions = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (pendingQueue > 0 || _isSyncing)
-          GestureDetector(
-            onTap: _showPendingQueueDialog,
-            child: Container(
-              width: double.infinity,
-              color: Colors.orange[50],
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (_isSyncing) ...[
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    SizedBox(width: 8),
-                    Text('Syncing...',
-                        style:
-                            TextStyle(fontSize: 12, color: Colors.blue[800])),
-                  ] else ...[
-                    Icon(Icons.cloud_off, color: Colors.orange, size: 18),
-                    SizedBox(width: 8),
-                    Text('$pendingQueue pending (tap to view)',
-                        style:
-                            TextStyle(fontSize: 12, color: Colors.orange[800])),
-                  ],
-                ],
+        Row(
+          children: [
+            Expanded(
+              child: _actionButton(
+                label: _t('העתק טקסט', 'Copy Text'),
+                icon: Icons.copy,
+                onPressed: _copyDebtStatus,
               ),
             ),
-          ),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Colors.green.shade50, Colors.white],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+            const SizedBox(width: 10),
+            Expanded(
+              child: _actionButton(
+                label: _t('העתק תמונה', 'Copy Image'),
+                icon: Icons.image_outlined,
+                onPressed: _showShareImageDialog,
+                primary: true,
+              ),
             ),
-            border: Border(
-              bottom: BorderSide(color: AppTheme.outlineSoft),
-            ),
-          ),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.insights, size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Financial Summary',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  Text(
-                    '${visiblePlayers.length}/${players.length} players',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade700,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (_isRefreshingData) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: const [
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Updating...',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  _buildSummaryCard(
-                      'Debt', totalDebt, Colors.red, Icons.remove),
-                  const SizedBox(width: 8),
-                  _buildSummaryCard(
-                      'Paid', totalPaid, Colors.green, Icons.add_circle),
-                  const SizedBox(width: 8),
-                  _buildSummaryCard(
-                    'Balance',
-                    totalBalance,
-                    totalBalance >= 0 ? Colors.green : Colors.red,
-                    Icons.account_balance_wallet,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.outlineSoft),
-                    ),
-                    child: Text(
-                      'Game cost: $defaultCost₪',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade800,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _copyDebtStatus,
-                    icon: const Icon(Icons.copy, size: 16),
-                    label: const Text('Copy Text'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: _showShareImageDialog,
-                    icon: const Icon(Icons.image_outlined, size: 16),
-                    label: const Text('Copy Image'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primaryGreen,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed:
-                        _isForceRefreshing ? null : _forceRefreshFromServer,
-                    icon: _isForceRefreshing
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.cloud_download_outlined, size: 16),
-                    label: Text(
-                        _isForceRefreshing ? 'Refreshing...' : 'Pull From DB'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
-        _buildQueueInfo(),
-        _buildPreloadStatus(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            children: [
-              _buildSortChip('Name', 'name'),
-              const SizedBox(width: 8),
-              _buildSortChip('Balance', 'balance'),
-              const SizedBox(width: 8),
-              PopupMenuButton<RoleVisibilityFilter>(
-                onSelected: (value) {
-                  setState(() {
-                    _roleFilter = value;
-                    _recalculateTotals();
-                  });
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: RoleVisibilityFilter.all,
-                    child: Text('All Roles'),
-                  ),
-                  PopupMenuItem(
-                    value: RoleVisibilityFilter.hideGuests,
-                    child: Text('Hide Guests'),
-                  ),
-                  PopupMenuItem(
-                    value: RoleVisibilityFilter.guestsOnly,
-                    child: Text('Guests Only'),
-                  ),
-                ],
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.outlineSoft),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.filter_alt_outlined, size: 16),
-                      const SizedBox(width: 6),
-                      Text(
-                        roleFilterLabel,
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.arrow_drop_down, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: _manuallyHiddenPlayers.isEmpty
-                    ? null
-                    : _restoreHiddenPlayers,
-                icon: const Icon(Icons.visibility, size: 16),
-                label: Text(
-                  _manuallyHiddenPlayers.isEmpty
-                      ? 'Hidden 0'
-                      : 'Show Hidden (${_manuallyHiddenPlayers.length})',
-                ),
-              ),
-              const Spacer(),
-            ],
-          ),
-        ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final crossAxisCount = width >= 1600
-                  ? 7
-                  : width >= 1300
-                      ? 6
-                      : width >= 1050
-                          ? 5
-                          : width >= 760
-                              ? 4
-                              : 3;
-              final childAspectRatio = width >= 1200
-                  ? 2.75
-                  : width >= 760
-                      ? 2.25
-                      : 1.9;
-
-              return GridView.builder(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: crossAxisCount,
-                  childAspectRatio: childAspectRatio,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                ),
-                itemCount: visiblePlayers.length,
-                itemBuilder: (context, index) {
-                  final player = visiblePlayers[index];
-                  final balance = player['balance'] as int? ?? 0;
-                  final breakdown = _computeGamesAndRemainder(player);
-                  final games = breakdown['games'] ?? 0;
-                  final remainder = breakdown['remainder'] ?? 0;
-                  final bool isPositive = balance >= 0;
-                  final role = _roleOf(player);
-                  final lastPaymentAmount =
-                      player['last_payment_amount'] as int?;
-                  final lastPaymentDate =
-                      player['last_payment_date']?.toString();
-                  final lastPaymentText = (lastPaymentAmount == null ||
-                          lastPaymentDate == null ||
-                          lastPaymentDate.isEmpty)
-                      ? 'תשלום אחרון: אין'
-                      : 'תשלום אחרון: ${lastPaymentAmount}₪ • ${_formatMaybeIsoDate(lastPaymentDate)}';
-
-                  return InkWell(
-                    onTap: () => _openPlayerFinancials(player['username']),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: fromCache ? Colors.orange[50] : Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isPositive
-                              ? Colors.green.withValues(alpha: 0.2)
-                              : Colors.red.withValues(alpha: 0.2),
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x10000000),
-                            blurRadius: 6,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                isPositive
-                                    ? Icons.arrow_circle_up
-                                    : Icons.arrow_circle_down,
-                                size: 14,
-                                color: isPositive
-                                    ? Colors.green.shade700
-                                    : Colors.red.shade700,
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  (player['username'] ?? '').toString(),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              if (role == 'guest') ...[
-                                const SizedBox(width: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        Colors.blueGrey.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Text(
-                                    'Guest',
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(width: 2),
-                              Tooltip(
-                                message: 'Hide from summary',
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: () => _hidePlayerFromSummary(
-                                    (player['username'] ?? '').toString(),
-                                  ),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(2),
-                                    child: Icon(
-                                      Icons.visibility_off_outlined,
-                                      size: 16,
-                                      color: Colors.blueGrey,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: isPositive
-                                      ? Colors.green.withValues(alpha: 0.08)
-                                      : Colors.red.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  _formatGamesValue(games),
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: isPositive
-                                        ? Colors.green.shade800
-                                        : Colors.red.shade800,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 3),
-                              if (remainder != 0)
-                                Text(
-                                  _formatRemainderValue(remainder),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey.shade700,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            lastPaymentText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: Colors.grey.shade700,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+        const SizedBox(height: 10),
+        _actionButton(
+          label: _isForceRefreshing
+              ? _t('מרענן...', 'Refreshing...')
+              : _t('משוך מהשרת', 'Pull From DB'),
+          icon: Icons.cloud_download_outlined,
+          onPressed: _isForceRefreshing ? null : _forceRefreshFromServer,
+          iconWidget: _isForceRefreshing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2.2),
+                )
+              : null,
         ),
       ],
     );
-  }
 
-  Widget _buildSummaryCard(
-      String label, int value, Color color, IconData icon) {
-    return Expanded(
+    final sortTabs = Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: _tabTrack,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          _buildSortChip(_t('שם', 'Name'), 'name'),
+          const SizedBox(width: 4),
+          _buildSortChip(_t('יתרה', 'Balance'), 'balance'),
+        ],
+      ),
+    );
+
+    final roleFilterButton = PopupMenuButton<RoleVisibilityFilter>(
+      onSelected: (value) {
+        setState(() {
+          _roleFilter = value;
+          _recalculateTotals();
+        });
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: RoleVisibilityFilter.all,
+          height: 48,
+          child: Text(_t('כל התפקידים', 'All Roles'),
+              style: const TextStyle(fontSize: 16)),
+        ),
+        PopupMenuItem(
+          value: RoleVisibilityFilter.hideGuests,
+          height: 48,
+          child: Text(_t('הסתר אורחים', 'Hide Guests'),
+              style: const TextStyle(fontSize: 16)),
+        ),
+        PopupMenuItem(
+          value: RoleVisibilityFilter.guestsOnly,
+          height: 48,
+          child: Text(_t('אורחים בלבד', 'Guests Only'),
+              style: const TextStyle(fontSize: 16)),
+        ),
+      ],
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        height: 52,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: 0.25), width: 1),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x11000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
-          ],
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          border: Border.all(color: AppTheme.outlineSoft),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: color),
+            const Icon(Icons.filter_alt_outlined,
+                size: 20, color: AppTheme.primaryGreen),
             const SizedBox(width: 8),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label,
-                      style: TextStyle(fontSize: 11, color: Colors.grey[700])),
-                  const SizedBox(height: 2),
-                  Text('$value ₪',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: color)),
-                ],
+              child: Text(
+                roleFilterLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
               ),
             ),
+            const Icon(Icons.arrow_drop_down,
+                size: 24, color: AppTheme.textSecondary),
           ],
         ),
       ),
+    );
+
+    final hiddenButton = _actionButton(
+      label: _manuallyHiddenPlayers.isEmpty
+          ? _t('מוסתרים 0', 'Hidden 0')
+          : _t('הצג מוסתרים (${_manuallyHiddenPlayers.length})',
+              'Show Hidden (${_manuallyHiddenPlayers.length})'),
+      icon: Icons.visibility,
+      onPressed: _manuallyHiddenPlayers.isEmpty ? null : _restoreHiddenPlayers,
+    );
+
+    final Widget playersCard = Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(color: AppTheme.outlineSoft),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: visiblePlayers.isEmpty
+          ? Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+              child: Column(
+                children: [
+                  _iconCircle(
+                    Icons.groups_outlined,
+                    AppTheme.mintTint,
+                    AppTheme.primaryGreen,
+                    size: 56,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _t('אין שחקנים להצגה', 'No players to show'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : Column(
+              children: [
+                for (var i = 0; i < visiblePlayers.length; i++)
+                  _buildPlayerRow(visiblePlayers[i],
+                      isLast: i == visiblePlayers.length - 1),
+              ],
+            ),
+    );
+
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      children: [
+        _buildHeader(visiblePlayers),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (pendingQueue > 0 || _isSyncing) ...[
+                _buildPendingBanner(),
+                const SizedBox(height: 14),
+              ],
+              tiles,
+              const SizedBox(height: 14),
+              actions,
+              const SizedBox(height: 14),
+              _buildQueueInfo(),
+              if (_preloadStatus == 'in_progress' ||
+                  _preloadStatus == 'ready' ||
+                  _preloadStatus == 'failed') ...[
+                const SizedBox(height: 10),
+                _buildPreloadStatus(),
+              ],
+              const SizedBox(height: 14),
+              sortTabs,
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: roleFilterButton),
+                  const SizedBox(width: 10),
+                  Expanded(child: hiddenButton),
+                ],
+              ),
+              const SizedBox(height: 14),
+              playersCard,
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

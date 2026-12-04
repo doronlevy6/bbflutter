@@ -2,7 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../config/theme.dart';
 
 enum _CoachBoardTool {
   move,
@@ -36,15 +39,7 @@ class CoachBoardPage extends StatefulWidget {
 }
 
 class _CoachBoardPageState extends State<CoachBoardPage> {
-  static const List<String> _hebrewFontFallback = <String>[
-    'Arial',
-    'Arial Hebrew',
-    'Helvetica',
-    'Noto Sans Hebrew',
-    'sans-serif',
-  ];
-
-  bool _isHebrew = true;
+  bool _isHebrew = false;
   bool _isLoading = true;
 
   _CoachBoardTool _selectedTool = _CoachBoardTool.move;
@@ -314,7 +309,7 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
 
     final prefs = await SharedPreferences.getInstance();
     final hebrew =
-        widget.isHebrewOverride ?? (prefs.getBool('isHebrew') ?? true);
+        widget.isHebrewOverride ?? (prefs.getBool('isHebrew') ?? false);
     if (!mounted) return;
     setState(() {
       _isHebrew = hebrew;
@@ -701,8 +696,7 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
   }
 
   String _quickPlayLabel(_CoachQuickPlayTemplate play) {
-    // Play names are always shown in English for consistency.
-    return play.labelEn;
+    return _isHebrew ? play.labelHe : play.labelEn;
   }
 
   String _quickPlayDescription(_CoachQuickPlayTemplate play) {
@@ -714,7 +708,7 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
   }
 
   double _infoPanelHeight(Size viewport) {
-    return (viewport.height * 0.34).clamp(160.0, 250.0);
+    return (viewport.height * 0.34).clamp(190.0, 270.0);
   }
 
   Offset _clampInfoPanelOffset(Offset offset, Size viewport) {
@@ -761,9 +755,14 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
         child: Directionality(
           textDirection: textDirection,
           child: Material(
-            elevation: 10,
-            borderRadius: BorderRadius.circular(14),
-            color: Colors.white.withValues(alpha: 0.96),
+            elevation: 8,
+            shadowColor: const Color(0xFF0C3D26).withValues(alpha: 0.25),
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              side: BorderSide(color: AppTheme.outlineSoft.withValues(alpha: 0.9)),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 GestureDetector(
@@ -778,15 +777,20 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
                     });
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
                     decoration: const BoxDecoration(
+                      color: AppTheme.mintTint,
                       border: Border(
-                        bottom: BorderSide(color: Color(0xFFE0E6EE)),
+                        bottom: BorderSide(color: AppTheme.outlineSoft),
                       ),
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.drag_indicator, size: 18, color: Colors.black54),
+                        const Icon(
+                          Icons.drag_indicator,
+                          size: 22,
+                          color: AppTheme.textSecondary,
+                        ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -794,20 +798,10 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 13,
+                              fontSize: 16,
                               fontWeight: FontWeight.w800,
+                              color: AppTheme.primaryDark,
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _isHebrew ? 'גרור' : 'Drag',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: Colors.grey.shade700,
-                            fontWeight: FontWeight.w700,
-                            fontFamilyFallback:
-                                _isHebrew ? _hebrewFontFallback : null,
                           ),
                         ),
                         IconButton(
@@ -816,9 +810,10 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
                               _infoPlay = null;
                             });
                           },
-                          icon: const Icon(Icons.close, size: 18),
+                          icon: const Icon(Icons.close, size: 22),
                           tooltip: _isHebrew ? 'סגור הסבר' : 'Close info',
-                          visualDensity: VisualDensity.compact,
+                          constraints:
+                              const BoxConstraints(minWidth: 48, minHeight: 48),
                         ),
                       ],
                     ),
@@ -826,14 +821,13 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
                 ),
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
                     child: Text(
                       _quickPlayDescription(play),
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.4,
-                        fontFamilyFallback:
-                            _isHebrew ? _hebrewFontFallback : null,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        height: 1.45,
+                        color: AppTheme.textPrimary,
                       ),
                     ),
                   ),
@@ -904,13 +898,26 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
     });
 
     final text = _isHebrew
-        ? 'נטען תרגיל: ${play.labelEn}'
-        : 'Loaded play: ${play.labelEn}';
+        ? 'נטען תרגיל: ${_quickPlayLabel(play)}'
+        : 'Loaded play: ${_quickPlayLabel(play)}';
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(text),
+          content: Text(
+            text,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppTheme.primaryDark,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          ),
           duration: const Duration(milliseconds: 1200),
         ),
       );
@@ -918,47 +925,59 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
 
   Widget _buildQuickPlayButton(_CoachQuickPlayTemplate play) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFDCE0E5)),
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Material(
+        color: AppTheme.mintTint,
+        clipBehavior: Clip.antiAlias,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: AppTheme.primaryGreen.withValues(alpha: 0.25),
+            width: 1.2,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             InkWell(
-              borderRadius: BorderRadius.circular(8),
               onTap: () => _applyQuickPlay(play),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.playlist_add_check, size: 16),
-                    const SizedBox(width: 6),
-                    Text(
-                      _quickPlayLabel(play),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                padding: const EdgeInsetsDirectional.only(start: 14, end: 6),
+                child: SizedBox(
+                  height: 48,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.playlist_add_check,
+                        size: 22,
+                        color: AppTheme.primaryGreen,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        _quickPlayLabel(play),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryDark,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 2),
             Tooltip(
               message: _isHebrew ? 'הסבר לתרגיל' : 'Play explanation',
               child: InkWell(
-                borderRadius: BorderRadius.circular(999),
                 onTap: () => _openQuickPlayInfo(play),
-                child: const Padding(
-                  padding: EdgeInsets.all(6),
-                  child: Icon(Icons.info_outline, size: 17),
+                child: const SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Icon(
+                    Icons.info_outline,
+                    size: 22,
+                    color: AppTheme.primaryGreen,
+                  ),
                 ),
               ),
             ),
@@ -1010,62 +1029,55 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
     }
   }
 
-  Widget _buildToolButton(_CoachBoardTool tool, {double? width}) {
+  Widget _buildToolButton(_CoachBoardTool tool) {
     final selected = _selectedTool == tool;
     final color = _toolColor(tool);
-    final buttonWidth = width ?? 82.0;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: Material(
-        color: selected ? color.withValues(alpha: 0.12) : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () {
-            setState(() {
-              _selectedTool = tool;
-            });
-          },
-          child: SizedBox(
-            width: buttonWidth,
-            height: 58,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? color.withValues(alpha: 0.2)
-                        : const Color(0xFFF3F5F8),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: selected ? color : const Color(0xFFDCE0E5),
-                      width: selected ? 1.8 : 1,
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Tooltip(
+        message: _toolLabel(tool),
+        child: Material(
+          color: selected ? AppTheme.primaryGreen : Colors.white,
+          clipBehavior: Clip.antiAlias,
+          shape: StadiumBorder(
+            side: BorderSide(
+              color: selected ? AppTheme.primaryGreen : AppTheme.outlineSoft,
+              width: 1.4,
+            ),
+          ),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () {
+              setState(() {
+                _selectedTool = tool;
+              });
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _toolIcon(tool),
+                      size: 22,
+                      color: selected ? Colors.white : color,
                     ),
-                  ),
-                  child: Icon(
-                    _toolIcon(tool),
-                    color: color,
-                    size: 17,
-                  ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _toolShortLabel(tool),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : AppTheme.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  _toolShortLabel(tool),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFamilyFallback: _isHebrew ? _hebrewFontFallback : null,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -1073,102 +1085,124 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
     );
   }
 
-  Widget _buildToolsGrid() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const columns = 4;
-        const spacing = 6.0;
-        final totalSpacing = spacing * (columns - 1);
-        final available = (constraints.maxWidth - totalSpacing).clamp(220.0, 900.0);
-        final itemWidth = (available / columns).clamp(66.0, 96.0);
-
-        return Wrap(
-          spacing: spacing,
-          runSpacing: 4,
-          children: _CoachBoardTool.values
-              .map((tool) => SizedBox(
-                    width: itemWidth,
-                    child: _buildToolButton(tool, width: itemWidth),
-                  ))
-              .toList(),
-        );
-      },
+  Widget _buildToolsRow() {
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: _CoachBoardTool.values.map(_buildToolButton).toList(),
+      ),
     );
   }
 
   Widget _buildTopControls() {
+    final fullscreenTooltip = widget.fullscreen
+        ? (_isHebrew ? 'יציאה ממסך מלא' : 'Exit full screen')
+        : (_isHebrew ? 'מסך מלא' : 'Full screen');
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Colors.white, const Color(0xFFF4F7FB)],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-        border: const Border(
-          bottom: BorderSide(color: Color(0xFFE0E6EE)),
-        ),
-      ),
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.co_present, color: Colors.green.shade800, size: 20),
-              const SizedBox(width: 8),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppTheme.mintTint,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.co_present,
+                  color: AppTheme.primaryGreen,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  _isHebrew ? 'לוח מאמן' : 'Coach Board',
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w800),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isHebrew ? 'לוח מאמן' : 'Coach Board',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '${_isHebrew ? "כלי פעיל" : "Active tool"}: ${_toolLabel(_selectedTool)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (_isRefreshing)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                const Padding(
+                  padding: EdgeInsetsDirectional.only(end: 8),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
               const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed:
-                    widget.fullscreen ? _exitFullscreen : _openFullscreen,
-                icon: Icon(
-                  widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                  size: 18,
+              Tooltip(
+                message: fullscreenTooltip,
+                child: OutlinedButton(
+                  onPressed:
+                      widget.fullscreen ? _exitFullscreen : _openFullscreen,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    fixedSize: const Size(48, 48),
+                    padding: EdgeInsets.zero,
+                    foregroundColor: AppTheme.primaryGreen,
+                    side: const BorderSide(
+                        color: AppTheme.outlineSoft, width: 1.4),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                    ),
+                  ),
+                  child: Icon(
+                    widget.fullscreen
+                        ? Icons.fullscreen_exit
+                        : Icons.fullscreen,
+                    size: 26,
+                  ),
                 ),
-                label: Text(widget.fullscreen
-                    ? (_isHebrew ? 'הקטן' : 'Exit')
-                    : (_isHebrew ? 'פול סקרין' : 'Full Screen')),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          _buildToolsGrid(),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          _buildToolsRow(),
+          const SizedBox(height: 12),
           Text(
             _isHebrew ? 'תרגילים 4x4 מהירים' : 'Quick 4x4 Plays',
-            style: TextStyle(
-              fontSize: 12.5,
+            style: const TextStyle(
+              fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: Colors.grey.shade800,
+              color: AppTheme.textSecondary,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           SizedBox(
-            height: 38,
+            height: 48,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: _quickPlayTemplates.map(_buildQuickPlayButton).toList(),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '${_isHebrew ? "כלי פעיל" : "Active Tool"}: ${_toolLabel(_selectedTool)}',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Colors.grey.shade700,
             ),
           ),
         ],
@@ -1177,28 +1211,51 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
   }
 
   Widget _buildBottomActions() {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+    );
+    const labelStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w700);
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-      decoration: const BoxDecoration(
-        border: Border(
-          top: BorderSide(color: Color(0xFFE0E6EE)),
-        ),
-      ),
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.all(10),
+      decoration: AppTheme.cardDecoration(radius: 20),
       child: Row(
         children: [
           Expanded(
             child: OutlinedButton.icon(
               onPressed: _undoStack.isEmpty ? null : _undo,
-              icon: const Icon(Icons.undo, size: 18),
-              label: Text(_isHebrew ? 'בטל' : 'Undo'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                shape: shape,
+              ),
+              icon: const Icon(Icons.undo, size: 20),
+              label: Text(
+                _isHebrew ? 'בטל' : 'Undo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: labelStyle,
+              ),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
               onPressed: _clearBoard,
-              icon: const Icon(Icons.layers_clear, size: 18),
-              label: Text(_isHebrew ? 'נקה לוח' : 'Clear Board'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                foregroundColor: AppTheme.danger,
+                shape: shape,
+              ),
+              icon: const Icon(Icons.layers_clear, size: 20),
+              label: Text(
+                _isHebrew ? 'נקה' : 'Clear',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: labelStyle,
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1209,8 +1266,18 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
                   _selectedTool = _CoachBoardTool.move;
                 });
               },
-              icon: const Icon(Icons.touch_app, size: 18),
-              label: Text(_isHebrew ? 'מצב בחירה' : 'Select'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                shape: shape,
+              ),
+              icon: const Icon(Icons.touch_app, size: 20),
+              label: Text(
+                _isHebrew ? 'בחירה' : 'Select',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: labelStyle,
+              ),
             ),
           ),
         ],
@@ -1259,24 +1326,18 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = constraints.biggest;
-        final body = Stack(
+        return Stack(
           children: [
             Column(
               children: [
                 _buildTopControls(),
                 Expanded(
                   child: Container(
-                    margin: const EdgeInsets.all(8),
+                    margin: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFCCD7E5), width: 1.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.08),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                      border: Border.all(color: AppTheme.outlineSoft, width: 1.5),
+                      boxShadow: AppTheme.softShadow,
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: _buildBoardCanvas(),
@@ -1288,60 +1349,55 @@ class _CoachBoardPageState extends State<CoachBoardPage> {
             _buildQuickPlayInfoPanel(viewport),
           ],
         );
-
-        if (!_isHebrew) {
-          return body;
-        }
-        return DefaultTextStyle.merge(
-          style: const TextStyle(
-            fontFamily: 'Arial',
-            fontFamilyFallback: _hebrewFontFallback,
-          ),
-          child: body,
-        );
       },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final textDirection = _isHebrew ? TextDirection.rtl : TextDirection.ltr;
+
     if (_isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      return Directionality(
+        textDirection: textDirection,
+        child: const Scaffold(
+          backgroundColor: AppTheme.backgroundLight,
+          body: Center(child: CircularProgressIndicator()),
+        ),
       );
     }
 
     final scaffold = Scaffold(
-      backgroundColor: const Color(0xFFF2F5F9),
-      body: SafeArea(
-        child: _buildBody(),
+      backgroundColor: AppTheme.backgroundLight,
+      body: Stack(
+        children: [
+          AppTheme.background(),
+          SafeArea(
+            child: _buildBody(),
+          ),
+        ],
       ),
     );
 
     if (!widget.fullscreen) {
-      return scaffold;
+      return Directionality(textDirection: textDirection, child: scaffold);
     }
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        _exitFullscreen();
-      },
-      child: scaffold,
+    return Directionality(
+      textDirection: textDirection,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          _exitFullscreen();
+        },
+        child: scaffold,
+      ),
     );
   }
 }
 
 class _CoachBoardPainter extends CustomPainter {
-  static const List<String> _hebrewFontFallback = <String>[
-    'Arial',
-    'Arial Hebrew',
-    'Helvetica',
-    'Noto Sans Hebrew',
-    'sans-serif',
-  ];
-
   final List<_CoachMarker> markers;
   final List<_CoachStroke> strokes;
   final List<Offset> activeStrokePoints;
@@ -1677,14 +1733,13 @@ class _CoachBoardPainter extends CustomPainter {
     final textPainter = TextPainter(
       text: TextSpan(
         text: caption,
-        style: TextStyle(
-          fontSize: 11.5,
-          color: Colors.white.withValues(alpha: 0.88),
+        style: GoogleFonts.heebo(
+          fontSize: 13,
+          color: Colors.white.withValues(alpha: 0.92),
           fontWeight: FontWeight.w600,
-          fontFamilyFallback: isHebrew ? _hebrewFontFallback : null,
         ),
       ),
-      textDirection: TextDirection.ltr,
+      textDirection: isHebrew ? TextDirection.rtl : TextDirection.ltr,
     )..layout(maxWidth: size.width - 24);
 
     final bgRect = RRect.fromRectAndRadius(
@@ -1696,7 +1751,7 @@ class _CoachBoardPainter extends CustomPainter {
       ),
       const Radius.circular(8),
     );
-    final bg = Paint()..color = Colors.black.withValues(alpha: 0.2);
+    final bg = Paint()..color = Colors.black.withValues(alpha: 0.28);
     canvas.drawRRect(bgRect, bg);
     textPainter.paint(
       canvas,
