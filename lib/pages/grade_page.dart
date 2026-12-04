@@ -62,9 +62,8 @@ class _GradePageState extends State<GradePage> {
     'param6'
   ];
 
-  List<int> _gradesOf(Map<String, dynamic> player) => [
-        for (final f in _gradeFields) ((player[f] as num?) ?? 0).round()
-      ];
+  List<int> _gradesOf(Map<String, dynamic> player) =>
+      [for (final f in _gradeFields) ((player[f] as num?) ?? 0).round()];
 
   bool _changedSinceSaved(Map<String, dynamic> player) {
     final saved = _savedGrades[player['username']];
@@ -114,10 +113,12 @@ class _GradePageState extends State<GradePage> {
 
       // Keyboard navigation between cells (UI only).
       final key = event.logicalKey;
-      final nextKey =
-          _isHebrew ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight;
-      final prevKey =
-          _isHebrew ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft;
+      final nextKey = _isHebrew
+          ? LogicalKeyboardKey.arrowLeft
+          : LogicalKeyboardKey.arrowRight;
+      final prevKey = _isHebrew
+          ? LogicalKeyboardKey.arrowRight
+          : LogicalKeyboardKey.arrowLeft;
       if (key == LogicalKeyboardKey.tab) {
         _inputTimer?.cancel();
         _moveSelection(event.isShiftPressed ? -1 : 1, 0);
@@ -900,8 +901,7 @@ class _GradePageState extends State<GradePage> {
     });
   }
 
-  int get _changedCount =>
-      _allGrading.where((p) {
+  int get _changedCount => _allGrading.where((p) {
         final g = _gradesOf(p);
         return g.any((v) => v > 0) && _changedSinceSaved(p);
       }).length;
@@ -915,8 +915,9 @@ class _GradePageState extends State<GradePage> {
 
   String _fieldLabel(String field) {
     final def = getLegendDefinitions(_sport)[field];
-    final dynamic label =
-        def == null ? field : (def[_isHebrew ? 'label_he' : 'label_en'] ?? field);
+    final dynamic label = def == null
+        ? field
+        : (def[_isHebrew ? 'label_he' : 'label_en'] ?? field);
     return label.toString().trim();
   }
 
@@ -944,14 +945,16 @@ class _GradePageState extends State<GradePage> {
             children: [
               Text(
                 _isHebrew ? 'מה כל קטגוריה אומרת' : 'What each category means',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 6),
               Text(
                 _isHebrew
                     ? 'בחר תא והקלד ציון 1-10 במקלדת (1 ואז 0 = 10), או גע במספר. חצים ו-Tab עוברים בין תאים.'
                     : 'Pick a cell and type 1-10 on the keyboard (1 then 0 = 10), or tap a number. Arrows and Tab move between cells.',
-                style: const TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+                style: const TextStyle(
+                    fontSize: 15, color: AppTheme.textSecondary),
               ),
               const SizedBox(height: 12),
               Legend(showTeamAverage: false),
@@ -1029,56 +1032,56 @@ class _GradePageState extends State<GradePage> {
         children: [
           Flexible(
             child: PopupMenuButton<GradeRoleFilter>(
-            tooltip: _isHebrew ? 'סינון תפקידים' : 'Role Filter',
-            onSelected: (mode) {
-              _roleFilter = mode;
-              _applyRoleFilter();
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: GradeRoleFilter.all,
-                child: Text(_isHebrew ? 'כל התפקידים' : 'All Roles'),
-              ),
-              PopupMenuItem(
-                value: GradeRoleFilter.hideGuests,
-                child: Text(_isHebrew ? 'ללא אורחים' : 'Hide Guests'),
-              ),
-              PopupMenuItem(
-                value: GradeRoleFilter.guestsOnly,
-                child: Text(_isHebrew ? 'רק אורחים' : 'Guests Only'),
-              ),
-            ],
-            child: Container(
-              height: 42,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.filter_alt_outlined,
-                      color: AppTheme.primaryGreen, size: 20),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      roleFilterLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryGreen,
+              tooltip: _isHebrew ? 'סינון תפקידים' : 'Role Filter',
+              onSelected: (mode) {
+                _roleFilter = mode;
+                _applyRoleFilter();
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: GradeRoleFilter.all,
+                  child: Text(_isHebrew ? 'כל התפקידים' : 'All Roles'),
+                ),
+                PopupMenuItem(
+                  value: GradeRoleFilter.hideGuests,
+                  child: Text(_isHebrew ? 'ללא אורחים' : 'Hide Guests'),
+                ),
+                PopupMenuItem(
+                  value: GradeRoleFilter.guestsOnly,
+                  child: Text(_isHebrew ? 'רק אורחים' : 'Guests Only'),
+                ),
+              ],
+              child: Container(
+                height: 42,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.filter_alt_outlined,
+                        color: AppTheme.primaryGreen, size: 20),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        roleFilterLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryGreen,
+                        ),
                       ),
                     ),
-                  ),
-                  const Icon(Icons.arrow_drop_down,
-                      color: AppTheme.primaryGreen, size: 20),
-                ],
+                    const Icon(Icons.arrow_drop_down,
+                        color: AppTheme.primaryGreen, size: 20),
+                  ],
+                ),
               ),
             ),
-          ),
           ),
           const SizedBox(width: 8),
           IconButton(
@@ -1160,7 +1163,8 @@ class _GradePageState extends State<GradePage> {
   Widget _gradeCell({
     required Map<String, dynamic> player,
     required int fieldIndex,
-    double size = 42,
+    double? width,
+    double height = 52,
   }) {
     final field = _gradeFields[fieldIndex];
     final username = player['username'] as String;
@@ -1197,8 +1201,8 @@ class _GradePageState extends State<GradePage> {
         onTap: () => _selectCell(username, field),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          width: size,
-          height: size,
+          width: width ?? double.infinity,
+          height: height,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: bg,
@@ -1210,7 +1214,7 @@ class _GradePageState extends State<GradePage> {
           child: Text(
             grade > 0 ? '$grade' : '–',
             style: TextStyle(
-              fontSize: 17,
+              fontSize: 20,
               fontWeight: FontWeight.w800,
               color: fg,
             ),
@@ -1224,18 +1228,38 @@ class _GradePageState extends State<GradePage> {
   // Table view: many players at once, quick entry (tap or keyboard)
   // ---------------------------------------------------------------------------
 
-  static const double _cellSize = 42;
   static const double _cellGap = 4;
+  static const double _tableSidePadding = 10;
 
-  Widget _buildColumnHeaders() {
+  // The names column is only as wide as the longest visible name, so the
+  // grade cells get the rest of the row and are big enough to tap.
+  double _nameColumnWidth() {
+    double widest = 0;
+    for (final p in grading) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: p['username']?.toString() ?? '',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      if (tp.width > widest) widest = tp.width;
+    }
+    return (widest + 6).clamp(56.0, 110.0).toDouble();
+  }
+
+  Widget _buildColumnHeaders(double nameWidth) {
     final defs = getLegendDefinitions(_sport);
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(
+          horizontal: _tableSidePadding, vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Expanded(
+          SizedBox(
+            width: nameWidth,
             child: Text(
               _isHebrew ? 'שחקן' : 'Player',
               style: const TextStyle(
@@ -1246,11 +1270,10 @@ class _GradePageState extends State<GradePage> {
             ),
           ),
           for (int i = 0; i < _gradeFields.length; i++) ...[
-            if (i > 0) const SizedBox(width: _cellGap),
-            Tooltip(
-              message: _fieldLabel(_gradeFields[i]),
-              child: SizedBox(
-                width: _cellSize,
+            const SizedBox(width: _cellGap),
+            Expanded(
+              child: Semantics(
+                label: _fieldLabel(_gradeFields[i]),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1278,7 +1301,7 @@ class _GradePageState extends State<GradePage> {
     );
   }
 
-  Widget _buildTableRow(Map<String, dynamic> player) {
+  Widget _buildTableRow(Map<String, dynamic> player, double nameWidth) {
     final username = player['username'] as String;
     final bool active = _frozenPlayerUsername == username;
     return Material(
@@ -1286,14 +1309,15 @@ class _GradePageState extends State<GradePage> {
       child: InkWell(
         onTap: () => _selectPlayer(username),
         child: Container(
-          height: 58,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: _tableSidePadding),
           decoration: const BoxDecoration(
             border: Border(bottom: BorderSide(color: Color(0xFFEDF2EE))),
           ),
           child: Row(
             children: [
-              Expanded(
+              SizedBox(
+                width: nameWidth,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1303,7 +1327,7 @@ class _GradePageState extends State<GradePage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: active ? FontWeight.w800 : FontWeight.w700,
                         color: AppTheme.textPrimary,
                       ),
@@ -1320,8 +1344,8 @@ class _GradePageState extends State<GradePage> {
                 ),
               ),
               for (int i = 0; i < _gradeFields.length; i++) ...[
-                if (i > 0) const SizedBox(width: _cellGap),
-                _gradeCell(player: player, fieldIndex: i, size: _cellSize),
+                const SizedBox(width: _cellGap),
+                Expanded(child: _gradeCell(player: player, fieldIndex: i)),
               ],
             ],
           ),
@@ -1401,64 +1425,72 @@ class _GradePageState extends State<GradePage> {
             ],
           ),
           const SizedBox(height: 4),
-          Row(
-            children: [
-              for (int k = 1; k <= 10; k++) ...[
-                if (k > 1) const SizedBox(width: 4),
-                Expanded(
-                  child: Material(
-                    color: k == current ? AppTheme.primaryGreen : Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => _pickGrade(k),
-                      child: Container(
-                        height: 44,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: k == current
-                                ? AppTheme.primaryGreen
-                                : AppTheme.outlineSoft,
+          for (final range in const [
+            [1, 5],
+            [6, 10]
+          ]) ...[
+            if (range[0] > 1) const SizedBox(height: 6),
+            Row(
+              children: [
+                for (int k = range[0]; k <= range[1]; k++) ...[
+                  if (k > range[0]) const SizedBox(width: 6),
+                  Expanded(
+                    child: Material(
+                      color:
+                          k == current ? AppTheme.primaryGreen : Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _pickGrade(k),
+                        child: Container(
+                          height: 50,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: k == current
+                                  ? AppTheme.primaryGreen
+                                  : AppTheme.outlineSoft,
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          '$k',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: k == current
-                                ? Colors.white
-                                : AppTheme.textPrimary,
+                          child: Text(
+                            '$k',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: k == current
+                                  ? Colors.white
+                                  : AppTheme.textPrimary,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildTableView() {
+    final double nameWidth = _nameColumnWidth();
     return Column(
       children: [
         _buildEditorPanel(),
-        _buildColumnHeaders(),
+        _buildColumnHeaders(nameWidth),
         const Divider(height: 1),
         Expanded(
           child: grading.isEmpty
               ? _buildEmpty()
               : ListView.builder(
-                  padding: const EdgeInsets.only(bottom: 96),
+                  padding: const EdgeInsets.only(bottom: 120),
                   itemCount: grading.length,
                   itemBuilder: (context, index) =>
-                      _buildTableRow(grading[index]),
+                      _buildTableRow(grading[index], nameWidth),
                 ),
         ),
       ],
