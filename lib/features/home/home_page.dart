@@ -416,6 +416,38 @@ class _HomePageState extends State<HomePage> {
   }
 
   // Build a drawer item with tooltip and navigation functionality
+  // Soft pastel tile + deeper icon tone for each menu item.
+  (Color, Color) _drawerTone(String pageKey) {
+    switch (pageKey) {
+      case 'welcome':
+        return (const Color(0xFF2E7D32), const Color(0xFFE3F3E4));
+      case 'grade':
+        return (const Color(0xFFB7791F), const Color(0xFFFCF0D2));
+      case 'wallet':
+        return (const Color(0xFF0F766E), const Color(0xFFDCF2EF));
+      case 'interactive_builder':
+        return (const Color(0xFF4A5BB5), const Color(0xFFE6E9F8));
+      case 'scoreboard':
+        return (const Color(0xFFC8582A), const Color(0xFFFCE7DB));
+      case 'coach_board':
+        return (const Color(0xFF7B4FB3), const Color(0xFFEDE5F7));
+      case 'draw':
+        return (const Color(0xFFC2477A), const Color(0xFFFBE4EE));
+      case 'login':
+        return (const Color(0xFF2B6CB0), const Color(0xFFE1EEF9));
+      case 'player_management':
+        return (const Color(0xFF4C7F22), const Color(0xFFE8F2DB));
+      case 'financial_summary':
+        return (const Color(0xFF3B6A8F), const Color(0xFFE2EDF5));
+      case 'hall_payments':
+        return (const Color(0xFF8D5A2B), const Color(0xFFF4E8DA));
+      case 'settings':
+        return (const Color(0xFF5F6B66), const Color(0xFFEAEEEC));
+      default:
+        return (AppTheme.textSecondary, AppTheme.backgroundLight);
+    }
+  }
+
   Widget _buildDrawerIcon(
     BuildContext context, {
     required IconData icon,
@@ -439,14 +471,22 @@ class _HomePageState extends State<HomePage> {
               _setPage(pageKey);
             },
             child: Container(
-              height: 50,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              height: 54,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Icon(
-                    icon,
-                    color: selected ? AppTheme.primaryGreen : color,
-                    size: 24,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: _drawerTone(pageKey).$2,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      icon,
+                      color: _drawerTone(pageKey).$1,
+                      size: 23,
+                    ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
