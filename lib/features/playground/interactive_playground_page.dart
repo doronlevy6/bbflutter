@@ -25,6 +25,9 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
 
   // User specific settings
   bool _isDoron = false;
+  // Admin can hide every team's average (kept on this device).
+  bool _isAdmin = false;
+  bool _hideTeamAverages = false;
   bool _useUserRankings = false;
   String? _userName;
 
@@ -63,6 +66,9 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
       SharedPreferences prefs = await SharedPreferences.getInstance();
       _userName = prefs.getString('user');
       _isDoron = _userName?.toLowerCase() == 'doron';
+      _isAdmin = prefs.getBool('is_admin') ?? false;
+      _hideTeamAverages =
+          _isAdmin && (prefs.getBool('hide_team_averages') ?? false);
 
       // 1. Load players from cache (Local Storage only)
       await _loadPlayers();
@@ -173,6 +179,12 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
       }
     });
     await _saveSelection();
+  }
+
+  void _toggleHideTeamAverages() {
+    setState(() => _hideTeamAverages = !_hideTeamAverages);
+    SharedPreferences.getInstance().then(
+        (p) => p.setBool('hide_team_averages', _hideTeamAverages));
   }
 
   void _toggleRankingSource(bool useUser) {
@@ -517,7 +529,66 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
               ),
             ],
           ),
+          if (_isAdmin)
+            Positioned(
+              left: 148,
+              right: 12,
+              bottom: 14,
+              child: Directionality(
+                textDirection: dir,
+                child: Center(child: _buildHideAveragesButton()),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  // Admin only: hides or shows the average of every team.
+  Widget _buildHideAveragesButton() {
+    final hidden = _hideTeamAverages;
+    return Material(
+      color: hidden ? AppTheme.primaryGreen : Colors.white,
+      elevation: 4,
+      shadowColor: Colors.black38,
+      shape: StadiumBorder(
+        side: hidden
+            ? BorderSide.none
+            : const BorderSide(color: AppTheme.outlineSoft),
+      ),
+      child: InkWell(
+        onTap: _toggleHideTeamAverages,
+        customBorder: const StadiumBorder(),
+        child: Container(
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                hidden ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                size: 26,
+                color: hidden ? Colors.white : AppTheme.primaryGreen,
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  hidden
+                      ? (_isHebrew ? 'הצג ממוצעים' : 'Show averages')
+                      : (_isHebrew ? 'הסתר ממוצעים' : 'Hide averages'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: hidden ? Colors.white : AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1092,7 +1163,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      avg.toStringAsFixed(2),
+                      _hideTeamAverages ? '•••' : avg.toStringAsFixed(2),
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,

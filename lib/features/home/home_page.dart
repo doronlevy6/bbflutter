@@ -591,75 +591,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildBottomNav() {
-    const keys = ['welcome', 'grade', 'wallet'];
-    int index = keys.indexOf(_currentPageKey);
-    if (index < 0) index = 3; // any other page lives under "More"
-    return NavigationBarTheme(
-      data: NavigationBarThemeData(
-        height: 66,
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: AppTheme.mintTint,
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            fontSize: 13,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w800
-                : FontWeight.w600,
-            color: states.contains(WidgetState.selected)
-                ? AppTheme.primaryGreen
-                : AppTheme.textSecondary,
-          ),
-        ),
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            size: 26,
-            color: states.contains(WidgetState.selected)
-                ? AppTheme.primaryGreen
-                : AppTheme.textSecondary,
-          ),
-        ),
-      ),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppTheme.outlineSoft)),
-        ),
-        child: NavigationBar(
-          selectedIndex: index,
-          onDestinationSelected: (i) {
-            if (i == 3) {
-              _scaffoldKey.currentState?.openDrawer();
-            } else {
-              _setPage(keys[i]);
-            }
-          },
-          destinations: [
-            NavigationDestination(
-              icon: const Icon(Icons.home_outlined),
-              selectedIcon: const Icon(Icons.home_rounded),
-              label: _isHebrew ? 'בית' : 'Home',
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.star_outline_rounded),
-              selectedIcon: const Icon(Icons.star_rounded),
-              label: _isHebrew ? 'ציונים' : 'Grades',
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: const Icon(Icons.account_balance_wallet_rounded),
-              label: _isHebrew ? 'ארנק' : 'Wallet',
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.more_horiz_rounded),
-              label: _isHebrew ? 'עוד' : 'More',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     // Drawer width from the screen width (no LayoutBuilder at the app root:
@@ -711,9 +642,7 @@ class _HomePageState extends State<HomePage> {
               ),
           ],
         ),
-        // No bottom bar on a phone: its buttons were too small. Pages are
-        // reached from the menu button at the top.
-        bottomNavigationBar: screenWidth >= 600 ? _buildBottomNav() : null,
+        // No bottom bar: pages are reached from the menu button at the top.
         drawer: Drawer(
           width: drawerWidth,
           backgroundColor: Colors.white,
@@ -817,14 +746,6 @@ class _HomePageState extends State<HomePage> {
                             pageKey: 'draw',
                             title: drawTitle,
                           ),
-                          _buildDrawerIcon(
-                            context,
-                            icon: Icons.login_rounded,
-                            color: AppTheme.textSecondary,
-                            tooltip: loginTooltip,
-                            pageKey: 'login',
-                            title: loginTitle,
-                          ),
                           // ADMIN SECTION - at the bottom
                           if (_isAdmin)
                             Padding(
@@ -906,6 +827,15 @@ class _HomePageState extends State<HomePage> {
                                   await _handleDebugReset();
                                 },
                               ),
+                            _buildDrawerIcon(
+                              context,
+                              icon: Icons.login_rounded,
+                              color: AppTheme.textSecondary,
+                              tooltip: loginTooltip,
+                              pageKey: 'login',
+                              title: loginTitle,
+                            ),
+                            const SizedBox(height: 4),
                             SizedBox(
                               width: double.infinity,
                               height: 50,
