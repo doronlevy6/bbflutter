@@ -2214,16 +2214,84 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     });
   }
 
-  void _cycleRole(String username) {
+  /// Opens a big, scrollable list to pick the player's role.
+  Future<void> _pickRole(String username) async {
+    final current = _roleOf(username);
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => _withDir(SafeArea(
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 20),
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(8, 0, 8, 12),
+                child: Text(
+                  _isHebrew
+                      ? 'תפקיד של $username'
+                      : 'Role of $username',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                ),
+              ),
+              for (final role in const ['player', 'guest', 'manager'])
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4),
+                  child: Material(
+                    color: role == current
+                        ? AppTheme.mintTint
+                        : AppTheme.backgroundLight,
+                    borderRadius: BorderRadius.circular(18),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => Navigator.pop(ctx, role),
+                      child: Container(
+                        constraints: BoxConstraints(minHeight: 68),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                        child: Row(
+                          children: [
+                            Icon(
+                              role == 'manager'
+                                  ? Icons.emoji_events
+                                  : (role == 'guest'
+                                      ? Icons.visibility_outlined
+                                      : Icons.sports_basketball),
+                              size: 30,
+                              color: AppTheme.primaryGreen,
+                            ),
+                            SizedBox(width: 16),
+                            Expanded(
+                              child: Text(
+                                _roleLabel(role),
+                                style: TextStyle(
+                                    fontSize: 20, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            if (role == current)
+                              Icon(Icons.check_circle,
+                                  size: 28, color: AppTheme.primaryGreen),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      )),
+    );
+    if (chosen == null || chosen == current || !mounted) return;
     setState(() {
-      final currentRole = _roleOf(username);
-      if (currentRole == 'manager') {
-        playerRoles[username] = 'player';
-      } else if (currentRole == 'player') {
-        playerRoles[username] = 'guest';
-      } else {
-        playerRoles[username] = 'manager';
-      }
+      playerRoles[username] = chosen;
       _sortPlayersInternal();
     });
   }
@@ -2383,13 +2451,13 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         radius: 28,
         onTap: () => _toggleEnlist(username, !isEnlisted),
         child: SizedBox(
-          width: 48,
-          height: 48,
+          width: 56,
+          height: 56,
           child: Center(
             child: AnimatedContainer(
               duration: Duration(milliseconds: 120),
-              width: 26,
-              height: 26,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 color: isEnlisted ? AppTheme.primaryGreen : Colors.white,
                 borderRadius: BorderRadius.circular(8),
@@ -2484,10 +2552,10 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
           borderRadius: BorderRadius.circular(14),
           onTap: () => _showPlayerFinancials(player),
           child: SizedBox(
-            width: 44,
-            height: 44,
+            width: 56,
+            height: 56,
             child: Icon(Icons.account_balance_wallet_outlined,
-                size: 22, color: AppTheme.primaryGreen),
+                size: 30, color: AppTheme.primaryGreen),
           ),
         ),
       ),
@@ -2495,13 +2563,15 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
 
     final moreMenu = PopupMenuButton<String>(
       tooltip: _isHebrew ? 'עוד פעולות' : 'More actions',
-      padding: EdgeInsets.zero,
+      padding: EdgeInsets.all(14),
+      iconSize: 32,
+      constraints: BoxConstraints(minWidth: 56, minHeight: 56),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      icon: Icon(Icons.more_vert, size: 24, color: AppTheme.textSecondary),
+      icon: Icon(Icons.more_vert, size: 32, color: AppTheme.textSecondary),
       onSelected: (action) {
         switch (action) {
           case 'role':
-            _cycleRole(username);
+            _pickRole(username);
             break;
           case 'edit':
             _editPlayer(player);
@@ -2514,7 +2584,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
       itemBuilder: (context) => [
         PopupMenuItem<String>(
           value: 'role',
-          height: 48,
+          height: 60,
           child: Row(
             children: [
               Icon(
@@ -2523,7 +2593,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                     : (isGuest
                         ? Icons.visibility_outlined
                         : Icons.sports_basketball),
-                size: 22,
+                size: 26,
                 color: AppTheme.warning,
               ),
               SizedBox(width: 12),
@@ -2532,7 +2602,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
                   _isHebrew
                       ? 'שינוי תפקיד (כעת: $roleLabel)'
                       : 'Change role (now: $roleLabel)',
-                  style: TextStyle(fontSize: 16),
+                  style: TextStyle(fontSize: 18),
                 ),
               ),
             ],
@@ -2540,26 +2610,26 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
         ),
         PopupMenuItem<String>(
           value: 'edit',
-          height: 48,
+          height: 60,
           child: Row(
             children: [
               Icon(Icons.edit_outlined,
-                  size: 22, color: AppTheme.primaryGreen),
+                  size: 26, color: AppTheme.primaryGreen),
               SizedBox(width: 12),
               Text(_isHebrew ? 'עריכה' : 'Edit',
-                  style: TextStyle(fontSize: 16)),
+                  style: TextStyle(fontSize: 18)),
             ],
           ),
         ),
         PopupMenuItem<String>(
           value: 'delete',
-          height: 48,
+          height: 60,
           child: Row(
             children: [
-              Icon(Icons.delete_outline, size: 22, color: AppTheme.danger),
+              Icon(Icons.delete_outline, size: 26, color: AppTheme.danger),
               SizedBox(width: 12),
               Text(_isHebrew ? 'מחיקה' : 'Delete',
-                  style: TextStyle(fontSize: 16, color: AppTheme.danger)),
+                  style: TextStyle(fontSize: 18, color: AppTheme.danger)),
             ],
           ),
         ),
@@ -2567,7 +2637,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
     );
 
     return Container(
-      constraints: BoxConstraints(minHeight: 62),
+      constraints: BoxConstraints(minHeight: 76),
       padding: EdgeInsetsDirectional.only(start: 4, end: 4, top: 2, bottom: 2),
       decoration: BoxDecoration(
         color: _playersFromCache ? Colors.orange[50] : null,
@@ -2582,6 +2652,7 @@ class _PlayerManagementPageState extends State<PlayerManagementPage> {
           nameBlock,
           badge,
           walletButton,
+          SizedBox(width: 4),
           moreMenu,
         ],
       ),

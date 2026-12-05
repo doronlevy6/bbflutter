@@ -53,6 +53,41 @@ class _GradePageState extends State<GradePage> {
   // Only players whose grades differ from this are sent to the server.
   Map<String, List<int>> _savedGrades = {};
 
+  // Undo history for edits made on screen since the last save or reload:
+  // each entry is a player and the grades he had before that edit.
+  final List<MapEntry<String, List<int>>> _undoStack = [];
+  // The grades each player has right now, to see what an edit changed.
+  Map<String, List<int>> _lastGrades = {};
+  bool _undoing = false;
+  static const int _undoLimit = 100;
+
+  bool _sameGrades(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// Revert the last edit made on screen. Can be pressed again to go further
+  /// back, down to what was loaded or last saved.
+  void _undoLastChange() {
+    if (_undoStack.isEmpty) return;
+    _removeFloatingButtons(resetSelection: false);
+    final last = _undoStack.removeLast();
+    final index = _allGrading.indexWhere((p) => p['username'] == last.key);
+    if (index == -1) return;
+    final player = _allGrading[index];
+    setState(() {
+      _undoing = true;
+      for (var i = 0; i < _gradeFields.length; i++) {
+        player[_gradeFields[i]] = last.value[i];
+      }
+      _updatePlayerAverage(player);
+      _undoing = false;
+    });
+  }
+
   static const List<String> _gradeFields = [
     'param1',
     'param2',
@@ -417,6 +452,10 @@ class _GradePageState extends State<GradePage> {
       _savedGrades = {
         for (final p in initialGrading) p['username'] as String: _gradesOf(p)
       };
+      _lastGrades = {
+        for (final e in _savedGrades.entries) e.key: List<int>.of(e.value)
+      };
+      _undoStack.clear();
       setState(() {
         _allGrading = initialGrading;
         grading = _allGrading
@@ -613,6 +652,7 @@ class _GradePageState extends State<GradePage> {
         _savedGrades[p['username'] as String] = _gradesOf(p);
       }
       _hasLocalEdits = false;
+      if (mounted) setState(() => _undoStack.clear());
 
       String successMessage = _isHebrew
           ? 'הציונים נשמרו! הם נשלחים לשרת ברקע.'
@@ -766,6 +806,14 @@ class _GradePageState extends State<GradePage> {
   void _updatePlayerAverage(Map<String, dynamic> player) {
     // Called on every grade change made on screen.
     _hasLocalEdits = true;
+    final name = player['username'] as String;
+    final now = _gradesOf(player);
+    final before = _lastGrades[name];
+    if (!_undoing && before != null && !_sameGrades(before, now)) {
+      _undoStack.add(MapEntry(name, before));
+      if (_undoStack.length > _undoLimit) _undoStack.removeAt(0);
+    }
+    _lastGrades[name] = now;
     double sum = 0;
     int count = 0;
     List<String> fields = [
@@ -1100,6 +1148,22 @@ class _GradePageState extends State<GradePage> {
               });
             },
             icon: const Icon(Icons.swap_vert, size: 22),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: _isHebrew
+                ? 'בטל שינוי אחרון (${_undoStack.length})'
+                : 'Undo last change (${_undoStack.length})',
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: AppTheme.primaryGreen,
+              disabledBackgroundColor: Colors.white.withOpacity(0.5),
+              minimumSize: const Size(44, 42),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: _undoStack.isEmpty ? null : _undoLastChange,
+            icon: const Icon(Icons.undo_rounded, size: 22),
           ),
           const Spacer(),
           IconButton(

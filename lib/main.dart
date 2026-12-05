@@ -51,7 +51,7 @@ class MyApp extends StatelessWidget {
         builder: (context, scale, _) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(scale)),
-          child: child ?? const SizedBox.shrink(),
+          child: PinchTextScale(child: child ?? const SizedBox.shrink()),
         ),
       ),
       theme: AppTheme.lightTheme,

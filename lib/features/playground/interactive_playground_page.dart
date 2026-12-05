@@ -876,11 +876,11 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
         onTap: onTap,
         customBorder: const CircleBorder(),
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: 52,
+          height: 52,
           child: Icon(
             icon,
-            size: 22,
+            size: 26,
             color: enabled ? AppTheme.primaryGreen : AppTheme.outlineSoft,
           ),
         ),
@@ -1226,8 +1226,8 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
           const SizedBox(height: 6),
           Wrap(
             alignment: WrapAlignment.center,
-            spacing: 2,
-            runSpacing: 4,
+            spacing: 6,
+            runSpacing: 6,
             children: [
               _buildSquareIconButton(
                 icon: _isAscending ? Icons.arrow_downward : Icons.arrow_upward,
@@ -1313,7 +1313,7 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
     );
   }
 
-  // 40x40 icon button (no tooltip: the label is read by screen readers).
+  // 56x56 icon button, big enough for a thumb (no tooltip: the label is read by screen readers).
   Widget _buildSquareIconButton({
     required IconData icon,
     required String label,
@@ -1330,11 +1330,11 @@ class _InteractivePlaygroundPageState extends State<InteractivePlaygroundPage> {
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: SizedBox(
-            width: 40,
-            height: 40,
+            width: 56,
+            height: 56,
             child: Icon(
               icon,
-              size: 20,
+              size: 30,
               color: filled ? Colors.white : AppTheme.primaryGreen,
             ),
           ),

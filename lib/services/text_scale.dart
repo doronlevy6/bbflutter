@@ -23,6 +23,13 @@ Future<void> loadTextScale() async {
   }
 }
 
+/// Change the text size on screen only, without saving (used while pinching).
+void previewTextScale(double value) {
+  // Steps of 5% so the screen is not redrawn for every pixel of movement.
+  final stepped = (_clamp(value) * 20).round() / 20;
+  if (stepped != appTextScale.value) appTextScale.value = stepped;
+}
+
 /// Change the text size at once and remember it on this device.
 Future<void> setTextScale(double value) async {
   appTextScale.value = _clamp(value);
@@ -82,6 +89,64 @@ class TextSizeControl extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Wrap the whole app: spreading two fingers makes the text bigger, pinching
+/// makes it smaller. The size is saved when the fingers are lifted.
+class PinchTextScale extends StatefulWidget {
+  final Widget child;
+  const PinchTextScale({super.key, required this.child});
+
+  @override
+  State<PinchTextScale> createState() => _PinchTextScaleState();
+}
+
+class _PinchTextScaleState extends State<PinchTextScale> {
+  final Map<int, Offset> _pointers = {};
+  double? _startDistance;
+  double _startScale = 1.0;
+
+  double _distance() {
+    final points = _pointers.values.toList();
+    return (points[0] - points[1]).distance;
+  }
+
+  void _onDown(PointerDownEvent e) {
+    _pointers[e.pointer] = e.position;
+    if (_pointers.length == 2) {
+      _startDistance = _distance();
+      _startScale = appTextScale.value;
+    }
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (!_pointers.containsKey(e.pointer)) return;
+    _pointers[e.pointer] = e.position;
+    final start = _startDistance;
+    if (_pointers.length == 2 && start != null && start > 40) {
+      previewTextScale(_startScale * _distance() / start);
+    }
+  }
+
+  void _onUp(PointerEvent e) {
+    _pointers.remove(e.pointer);
+    if (_pointers.length < 2 && _startDistance != null) {
+      _startDistance = null;
+      setTextScale(appTextScale.value); // save
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onUp,
+      onPointerCancel: _onUp,
+      child: widget.child,
     );
   }
 }

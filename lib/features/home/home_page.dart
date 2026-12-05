@@ -65,6 +65,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   String _normalizePageKey(String pageKey) {
+    // The old team-split screen is no longer in the menu; its users land on
+    // the interactive builder.
+    if (pageKey == 'playground') return 'interactive_builder';
     const adminOnlyPages = <String>{
       'player_management',
       'financial_summary',
@@ -589,9 +592,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildBottomNav() {
-    const keys = ['welcome', 'grade', 'playground', 'wallet'];
+    const keys = ['welcome', 'grade', 'wallet'];
     int index = keys.indexOf(_currentPageKey);
-    if (index < 0) index = 4; // any other page lives under "More"
+    if (index < 0) index = 3; // any other page lives under "More"
     return NavigationBarTheme(
       data: NavigationBarThemeData(
         height: 66,
@@ -625,7 +628,7 @@ class _HomePageState extends State<HomePage> {
         child: NavigationBar(
           selectedIndex: index,
           onDestinationSelected: (i) {
-            if (i == 4) {
+            if (i == 3) {
               _scaffoldKey.currentState?.openDrawer();
             } else {
               _setPage(keys[i]);
@@ -641,11 +644,6 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(Icons.star_outline_rounded),
               selectedIcon: const Icon(Icons.star_rounded),
               label: _isHebrew ? 'ציונים' : 'Grades',
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.groups_outlined),
-              selectedIcon: const Icon(Icons.groups_rounded),
-              label: _isHebrew ? 'קבוצות' : 'Teams',
             ),
             NavigationDestination(
               icon: const Icon(Icons.account_balance_wallet_outlined),
@@ -676,6 +674,16 @@ class _HomePageState extends State<HomePage> {
         key: _scaffoldKey,
         appBar: AppBar(
           title: Text(_appBarTitle),
+          // Bigger menu button: easier to hit with a thumb.
+          leadingWidth: 68,
+          leading: IconButton(
+            tooltip: _isHebrew ? 'תפריט' : 'Menu',
+            iconSize: 36,
+            padding: const EdgeInsets.all(14),
+            constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
+            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+            icon: const Icon(Icons.menu_rounded, color: Colors.white),
+          ),
           actions: [
             if (_showEnvBadge)
               Tooltip(
@@ -703,7 +711,9 @@ class _HomePageState extends State<HomePage> {
               ),
           ],
         ),
-        bottomNavigationBar: _buildBottomNav(),
+        // No bottom bar on a phone: its buttons were too small. Pages are
+        // reached from the menu button at the top.
+        bottomNavigationBar: screenWidth >= 600 ? _buildBottomNav() : null,
         drawer: Drawer(
           width: drawerWidth,
           backgroundColor: Colors.white,
@@ -728,8 +738,6 @@ class _HomePageState extends State<HomePage> {
                 final walletTitle = _isHebrew ? 'הארנק שלי' : 'My Wallet';
                 final walletTooltip =
                     _isHebrew ? 'ארנק אישי' : 'Personal Wallet';
-                final playgroundTitle =
-                    _isHebrew ? 'חלוקת קבוצות' : 'Team split';
                 final settingsTitle = _isHebrew ? 'הגדרות' : 'Settings';
                 final drawTitle = _isHebrew ? 'הגרלה' : 'Draw';
                 final drawTooltip =
@@ -772,14 +780,6 @@ class _HomePageState extends State<HomePage> {
                             tooltip: walletTooltip,
                             pageKey: 'wallet',
                             title: walletTitle,
-                          ),
-                          _buildDrawerIcon(
-                            context,
-                            icon: Icons.groups_rounded,
-                            color: AppTheme.textSecondary,
-                            tooltip: playgroundTitle,
-                            pageKey: 'playground',
-                            title: playgroundTitle,
                           ),
                           _buildDrawerIcon(
                             context,
